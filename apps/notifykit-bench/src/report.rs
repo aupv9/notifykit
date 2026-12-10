@@ -3,7 +3,11 @@
 
 use serde_json::{Value, json};
 
-use crate::{args::Args, publish, sse::StreamReport};
+use crate::{
+    args::{Args, Delivery},
+    publish,
+    sse::StreamReport,
+};
 
 /// One stream and where it started.
 pub struct Stream {
@@ -183,7 +187,7 @@ pub fn print(run: Run<'_>) -> bool {
 
     let mode = format!(
         "{} {}",
-        if args.durable { "durable" } else { "ephemeral" },
+        args.delivery.as_str(),
         if args.broadcast { "broadcast" } else { "user" }
     );
     println!(
@@ -283,7 +287,7 @@ pub fn print(run: Run<'_>) -> bool {
     if misrouted > 0 {
         failures.push(format!("{misrouted} event(s) sent to the wrong user"));
     }
-    if missing > 0 && (args.durable || reconnects == 0) {
+    if missing > 0 && (args.delivery == Delivery::Durable || reconnects == 0) {
         failures.push(format!("{missing} event(s) missing"));
     }
     let passed = failures.is_empty();

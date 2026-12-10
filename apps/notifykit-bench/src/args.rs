@@ -40,6 +40,25 @@ pub enum Command {
     },
 }
 
+/// `--delivery`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    Ephemeral,
+    /// Stored, with an idempotency key: nothing may go missing, and any
+    /// failed publish can be retried.
+    Durable,
+}
+
+impl Delivery {
+    /// As the API spells it (`delivery_mode`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ephemeral => "ephemeral",
+            Self::Durable => "durable",
+        }
+    }
+}
+
 pub struct Args {
     /// Nodes serving `/v1/stream`.
     pub urls: Vec<String>,
@@ -50,7 +69,7 @@ pub struct Args {
     pub rate: u64,
     pub duration: u64,
     pub broadcast: bool,
-    pub durable: bool,
+    pub delivery: Delivery,
     /// Streams opened at once. Keep it under the server's listen backlog
     /// (`somaxconn`: 128 on macOS), or SYNs are dropped and those streams
     /// time out instead of opening.
@@ -113,7 +132,7 @@ pub fn parse() -> Result<Command, String> {
         rate: 1000,
         duration: 10,
         broadcast: false,
-        durable: false,
+        delivery: Delivery::Ephemeral,
         batch: 100,
         tenants: 1,
         drain: 10,
@@ -145,9 +164,9 @@ pub fn parse() -> Result<Command, String> {
                 }
             }
             "--delivery" => {
-                args.durable = match value.as_str() {
-                    "ephemeral" => false,
-                    "durable" => true,
+                args.delivery = match value.as_str() {
+                    "ephemeral" => Delivery::Ephemeral,
+                    "durable" => Delivery::Durable,
                     other => {
                         return Err(format!("--delivery: ephemeral or durable, not {other:?}"));
                     }

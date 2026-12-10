@@ -13,7 +13,7 @@ use std::{sync::Arc, time::Duration};
 
 use serde_json::Value;
 
-use crate::{clock::now_us, nodes::Nodes};
+use crate::{args::Delivery, clock::now_us, nodes::Nodes};
 
 pub struct Outcome {
     pub accepted: bool,
@@ -32,7 +32,7 @@ pub async fn publish(
     nodes: Arc<Nodes>,
     first: usize,
     body: Value,
-    durable: bool,
+    delivery: Delivery,
     at_ms: u64,
 ) -> Outcome {
     let started = now_us();
@@ -76,7 +76,7 @@ pub async fn publish(
             }
             Err(err) => {
                 outcome.error = Some(format!("{url}: {err}"));
-                err.is_connect() || durable
+                err.is_connect() || delivery == Delivery::Durable
             }
         };
         if !retry {

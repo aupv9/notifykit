@@ -49,7 +49,7 @@ use serde_json::json;
 use tokio::sync::{Semaphore, watch};
 
 use crate::{
-    args::{Args, Command},
+    args::{Args, Command, Delivery},
     clock::now_us,
 };
 
@@ -209,7 +209,9 @@ async fn load(args: Args) -> ExitCode {
     shared.epoch_us.store(now_us(), Ordering::Relaxed);
     // run.sh waits for this line to time its faults.
     println!("publishing: {total} notifications at {}/s", args.rate);
-    let _ = std::io::stdout().flush();
+    if let Err(err) = std::io::stdout().flush() {
+        eprintln!("could not flush stdout ({err}): run.sh may time its faults late");
+    }
     let mut requests = Vec::with_capacity(usize::try_from(total).unwrap_or(0));
     for seq in 0..total {
         ticks.tick().await;
@@ -224,7 +226,7 @@ async fn load(args: Args) -> ExitCode {
             "tenant_id": format!("bench{}", user % args.tenants),
             "target": target,
             "event_type": "BENCH",
-            "delivery_mode": if args.durable { "durable" } else { "ephemeral" },
+            "delivery_mode": args.delivery.as_str(),
             "payload": {
                 "run": args.run_id,
                 "seq": seq,
@@ -232,15 +234,15 @@ async fn load(args: Args) -> ExitCode {
                 "pad": padding,
             },
         });
-        if args.durable {
+        if args.delivery == Delivery::Durable {
             body["idempotency_key"] = json!(format!("{}-{seq}", args.run_id));
         }
         let permit = Arc::clone(&in_flight).acquire_owned().await.unwrap();
         let (client, nodes) = (publish_client.clone(), Arc::clone(&publish_nodes));
         let at_ms = clock::since_ms(&shared.epoch_us);
-        let durable = args.durable;
+        let delivery = args.delivery;
         requests.push(tokio::spawn(async move {
-            let outcome = publish::publish(client, nodes, index, body, durable, at_ms).await;
+            let outcome = publish::publish(client, nodes, index, body, delivery, at_ms).await;
             drop(permit);
             outcome
         }));
