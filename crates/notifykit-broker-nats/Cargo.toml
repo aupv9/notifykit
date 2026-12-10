@@ -1,0 +1,32 @@
+[package]
+name = "notifykit-broker-nats"
+description = "NATS broker for NotifyKit: routes events between nodes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+notifykit-core.workspace = true
+notifykit-types.workspace = true
+
+async-nats.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+metrics.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync", "time", "rt", "macros"] }
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+notifykit-testkit.workspace = true
+notifykit-storage-memory.workspace = true
+
+chrono.workspace = true
+serde_json.workspace = true
+testcontainers.workspace = true
+tokio = { workspace = true, features = ["sync", "time", "rt-multi-thread", "macros", "net", "io-util"] }
+
+[lints]
+workspace = true

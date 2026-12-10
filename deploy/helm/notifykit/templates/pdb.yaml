@@ -1,0 +1,19 @@
+{{- if .Values.podDisruptionBudget.enabled }}
+{{- range $role := splitList " " (include "notifykit.roles" .) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "notifykit.workloadName" (list $ $role) }}
+  labels:
+    {{- include "notifykit.labels" $ | nindent 4 }}
+    {{- if ne $role "all" }}
+    app.kubernetes.io/component: {{ $role }}
+    {{- end }}
+spec:
+  minAvailable: {{ $.Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "notifykit.roleSelectorLabels" (list $ $role) | nindent 6 }}
+{{- end }}
+{{- end }}

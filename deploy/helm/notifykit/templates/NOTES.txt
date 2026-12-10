@@ -1,0 +1,27 @@
+{{- if .Values.split.enabled }}
+NotifyKit is starting, split by role: {{ include "notifykit.fullname" . }}-api,
+{{ include "notifykit.fullname" . }}-gateway and {{ include "notifykit.fullname" . }}-worker.
+The API is behind Service {{ include "notifykit.fullname" . }}, streams behind
+{{ include "notifykit.fullname" . }}-gateway{{ if .Values.ingress.enabled }} (the ingress routes /v1/stream and /v1/ws there){{ end }}.
+{{- else }}
+NotifyKit is starting: {{ include "notifykit.fullname" . }} ({{ .Values.replicaCount }} replicas).
+{{- end }}
+
+{{- if and (eq (index .Values.config "AUTH__MODE") "jwt") (eq (index .Values.config "AUTH__ISSUER") "") }}
+
+WARNING: config.AUTH__MODE is jwt but config.AUTH__ISSUER is empty. The
+server will refuse to start unless the Secret "{{ .Values.existingSecret }}"
+provides NOTIFYKIT_AUTH__HS256_SECRET.
+{{- end }}
+{{- if not .Values.existingSecret }}
+
+WARNING: no existingSecret is set, so NOTIFYKIT_REDIS__URL and
+NOTIFYKIT_POSTGRES__URL fall back to localhost and the pods will not start.
+{{- end }}
+
+Streams:  GET  /v1/stream (SSE), GET /v1/ws (WebSocket)   (Service port {{ .Values.service.port }})
+Publish:  POST /v1/notifications
+{{- if .Values.grpc.enabled }}
+gRPC:     notifykit.v1.Notifications (Publish, Subscribe)  (Service port {{ .Values.grpc.port }}, h2c)
+{{- end }}
+Metrics:  :{{ .Values.metrics.port }}/metrics{{ if .Values.metrics.serviceMonitor.enabled }} (ServiceMonitor enabled){{ end }}

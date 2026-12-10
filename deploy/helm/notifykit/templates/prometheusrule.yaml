@@ -1,0 +1,492 @@
+{{- /*
+Alerts for NotifyKit. Each is explained in docs/runbook.md, in the section
+named after it. Thresholds, extra labels and alerts to leave out are in
+values (metrics.prometheusRule).
+*/}}
+{{- if and .Values.metrics.enabled .Values.metrics.prometheusRule.enabled }}
+{{- $r := .Values.metrics.prometheusRule }}
+{{- $t := $r.thresholds }}
+{{- $off := $r.disabled | default list }}
+{{- $sel := printf "namespace=%q,job=~%q" .Release.Namespace (printf "%s(-gateway|-worker)?" (include "notifykit.fullname" .)) }}
+{{- /* The relay exists with a shared store (postgres), not with memory. */}}
+{{- $relay := ne (lower (toString .Values.config.STORE)) "memory" }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "notifykit.fullname" . }}
+  labels:
+    {{- include "notifykit.labels" . | nindent 4 }}
+    {{- with $r.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    {{- if (or (not (has "NotifyKitDown" $off)) (not (has "NotifyKitNodeDown" $off)) (not (has "NotifyKitPublishFailing" $off)) (not (has "NotifyKitHttpErrors" $off)) (not (has "NotifyKitVersionSkew" $off))) }}
+    - name: notifykit.availability
+      rules:
+        {{- if not (has "NotifyKitDown" $off) }}
+        - alert: NotifyKitDown
+          expr: |-
+            (sum(up{ {{ $sel }} }) or vector(0)) == 0
+          for: 2m
+          labels:
+            severity: critical
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `No NotifyKit node is up` | quote }}
+            description: {{ print `Prometheus scrapes no healthy NotifyKit node: clients can't connect and publishers get errors.` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitdown" | quote }}
+            {{- end }}
+        {{- end }}
+        {{- if not (has "NotifyKitNodeDown" $off) }}
+        - alert: NotifyKitNodeDown
+          expr: |-
+            up{ {{ $sel }} } == 0
+          for: 5m
+          labels:
+            severity: warning
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `NotifyKit node {{ $labels.instance }} is down` | quote }}
+            description: {{ print `{{ $labels.instance }} hasn't answered metrics scrapes for 5 minutes. Its clients reconnect to other nodes.` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitnodedown" | quote }}
+            {{- end }}
+        {{- end }}
+        {{- if not (has "NotifyKitPublishFailing" $off) }}
+        - alert: NotifyKitPublishFailing
+          expr: |-
+            sum by (reason) (rate(notifykit_notifications_rejected_total{ {{ $sel }},reason=~"storage|broker" }[5m])) > 0
+          for: 5m
+          labels:
+            severity: critical
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `Publishing fails: {{ $labels.reason }} errors` | quote }}
+            description: {{ print `Notifications are refused because the {{ $labels.reason }} is failing ({{ $value | humanize }}/s). Publishers get 503 and must retry.` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitpublishfailing" | quote }}
+            {{- end }}
+        {{- end }}
+        {{- if not (has "NotifyKitHttpErrors" $off) }}
+        - alert: NotifyKitHttpErrors
+          expr: |-
+            sum(rate(notifykit_http_requests_total{ {{ $sel }},status=~"5.." }[5m]))
+              / sum(rate(notifykit_http_requests_total{ {{ $sel }} }[5m])) > {{ $t.httpErrorRatio }}
+          for: 10m
+          labels:
+            severity: warning
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `{{ $value | humanizePercentage }} of HTTP requests fail with 5xx` | quote }}
+            description: {{ print `More than ` $t.httpErrorRatio ` of API requests answer 5xx for 10 minutes.` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykithttperrors" | quote }}
+            {{- end }}
+        {{- end }}
+        {{- if not (has "NotifyKitVersionSkew" $off) }}
+        - alert: NotifyKitVersionSkew
+          expr: |-
+            count(count by (version) (notifykit_build_info{ {{ $sel }} })) > 1
+          for: 1h
+          labels:
+            severity: info
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `Several NotifyKit versions have been running for an hour` | quote }}
+            description: {{ print `{{ $value }} versions run side by side: a rollout is stuck or was paused.` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitversionskew" | quote }}
+            {{- end }}
+        {{- end }}
+    {{- end }}
+    {{- if (or (not (has "NotifyKitDeliveryLatencyHigh" $off)) (not (has "NotifyKitSlowConsumers" $off)) (not (has "NotifyKitBrokerGaps" $off))) }}
+    - name: notifykit.delivery
+      rules:
+        {{- if not (has "NotifyKitDeliveryLatencyHigh" $off) }}
+        - alert: NotifyKitDeliveryLatencyHigh
+          expr: |-
+            histogram_quantile(0.99,
+              sum by (le, delivery) (rate(notifykit_delivery_latency_seconds_bucket{ {{ $sel }} }[5m]))
+            ) > {{ $t.deliveryLatencyP99Seconds }}
+          for: 10m
+          labels:
+            severity: warning
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `p99 {{ $labels.delivery }} delivery latency is {{ $value | humanizeDuration }}` | quote }}
+            description: {{ print `From creation to fan-out, the 99th percentile of {{ $labels.delivery }} notifications is above ` $t.deliveryLatencyP99Seconds `s (design target: 200 ms).` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitdeliverylatencyhigh" | quote }}
+            {{- end }}
+        {{- end }}
+        {{- if not (has "NotifyKitSlowConsumers" $off) }}
+        - alert: NotifyKitSlowConsumers
+          expr: |-
+            sum(rate(notifykit_connections_evicted_total{ {{ $sel }} }[10m]))
+              / sum(rate(notifykit_connections_opened_total{ {{ $sel }} }[10m])) > {{ $t.evictionRatio }}
+          for: 15m
+          labels:
+            severity: warning
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `{{ $value | humanizePercentage }} of connections are dropped as slow consumers` | quote }}
+            description: {{ print `Connections whose queue filled up are closed. Clients reconnect and replay, but many evictions mean slow clients or overloaded gateways.` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitslowconsumers" | quote }}
+            {{- end }}
+        {{- end }}
+        {{- if not (has "NotifyKitBrokerGaps" $off) }}
+        - alert: NotifyKitBrokerGaps
+          expr: |-
+            sum by (kind) (increase(notifykit_broker_gaps_total{ {{ $sel }} }[15m])) > {{ $t.brokerGapsPer15m }}
+          for: 0m
+          labels:
+            severity: warning
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `The broker reported {{ $value | humanize }} gaps ({{ $labels.kind }}) in 15 minutes` | quote }}
+            description: {{ print `Each gap makes every connection re-read the store. Durable events are recovered; ephemeral ones in the gap are lost.` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitbrokergaps" | quote }}
+            {{- end }}
+        {{- end }}
+    {{- end }}
+    {{- if (and $relay (or (not (has "NotifyKitRelayLeaderMissing" $off)) (not (has "NotifyKitRelayLeaderDuplicated" $off)) (not (has "NotifyKitRelayLagging" $off)) (not (has "NotifyKitRelayErrors" $off)))) }}
+    - name: notifykit.relay
+      rules:
+        {{- if not (has "NotifyKitRelayLeaderMissing" $off) }}
+        - alert: NotifyKitRelayLeaderMissing
+          expr: |-
+            (sum(notifykit_relay_leader{ {{ $sel }} }) or vector(0)) == 0
+          for: 2m
+          labels:
+            severity: critical
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `No node relays durable notifications` | quote }}
+            description: {{ print `Durable notifications are stored but not published: connected clients don't get them live (they get them on reconnect), and channels still deliver.` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitrelayleadermissing" | quote }}
+            {{- end }}
+        {{- end }}
+        {{- if not (has "NotifyKitRelayLeaderDuplicated" $off) }}
+        - alert: NotifyKitRelayLeaderDuplicated
+          expr: |-
+            sum(notifykit_relay_leader{ {{ $sel }} }) > 1
+          for: 2m
+          labels:
+            severity: critical
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `{{ $value }} nodes claim the relay lease` | quote }}
+            description: {{ print `Exactly one node may relay. Several mean the lease isn't exclusive (e.g. a transaction-mode pooler between NotifyKit and PostgreSQL).` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitrelayleaderduplicated" | quote }}
+            {{- end }}
+        {{- end }}
+        {{- if not (has "NotifyKitRelayLagging" $off) }}
+        - alert: NotifyKitRelayLagging
+          expr: |-
+            histogram_quantile(0.99,
+              sum by (le) (rate(notifykit_relay_lag_seconds_bucket{ {{ $sel }} }[5m]))
+            ) > {{ $t.relayLagP99Seconds }}
+          for: 5m
+          labels:
+            severity: warning
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `The relay is {{ $value | humanizeDuration }} behind` | quote }}
+            description: {{ print `From creation to relay publish, p99 is above ` $t.relayLagP99Seconds `s: live durable delivery is late.` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitrelaylagging" | quote }}
+            {{- end }}
+        {{- end }}
+        {{- if not (has "NotifyKitRelayErrors" $off) }}
+        - alert: NotifyKitRelayErrors
+          expr: |-
+            sum by (stage) (rate(notifykit_relay_errors_total{ {{ $sel }} }[5m])) > 0
+          for: 10m
+          labels:
+            severity: warning
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `The relay keeps failing at {{ $labels.stage }}` | quote }}
+            description: {{ print `The relay retries, but it has been failing at the {{ $labels.stage }} stage for 10 minutes.` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitrelayerrors" | quote }}
+            {{- end }}
+        {{- end }}
+    {{- end }}
+    {{- if (or (not (has "NotifyKitStoreErrors" $off)) (not (has "NotifyKitStoreSlow" $off)) (not (has "NotifyKitPostgresPoolSaturated" $off)) (not (has "NotifyKitTenantOverloaded" $off))) }}
+    - name: notifykit.store
+      rules:
+        {{- if not (has "NotifyKitStoreErrors" $off) }}
+        - alert: NotifyKitStoreErrors
+          expr: |-
+            sum by (operation) (rate(notifykit_store_errors_total{ {{ $sel }} }[5m])) > 0
+          for: 5m
+          labels:
+            severity: warning
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `Store {{ $labels.operation }} calls fail` | quote }}
+            description: {{ print `{{ $value | humanize }}/s of {{ $labels.operation }} calls to the store fail.` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitstoreerrors" | quote }}
+            {{- end }}
+        {{- end }}
+        {{- if not (has "NotifyKitStoreSlow" $off) }}
+        - alert: NotifyKitStoreSlow
+          expr: |-
+            histogram_quantile(0.99,
+              sum by (le, operation) (rate(notifykit_store_duration_seconds_bucket{ {{ $sel }} }[5m]))
+            ) > {{ $t.storeLatencyP99Seconds }}
+          for: 10m
+          labels:
+            severity: warning
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `Store {{ $labels.operation }} p99 is {{ $value | humanizeDuration }}` | quote }}
+            description: {{ print `Store calls are slow; publishing and inbox requests wait on them.` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitstoreslow" | quote }}
+            {{- end }}
+        {{- end }}
+        {{- if not (has "NotifyKitPostgresPoolSaturated" $off) }}
+        - alert: NotifyKitPostgresPoolSaturated
+          expr: |-
+            max by (instance) (notifykit_postgres_pool_connections{ {{ $sel }},state="in_use" })
+              >= max by (instance) (notifykit_postgres_pool_max_connections{ {{ $sel }} })
+          for: 5m
+          labels:
+            severity: warning
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `{{ $labels.instance }} uses every PostgreSQL connection of its pool` | quote }}
+            description: {{ print `Callers queue for a connection and time out after acquire_timeout.` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitpostgrespoolsaturated" | quote }}
+            {{- end }}
+        {{- end }}
+        {{- if not (has "NotifyKitTenantOverloaded" $off) }}
+        - alert: NotifyKitTenantOverloaded
+          expr: |-
+            sum(rate(notifykit_postgres_tenant_busy_total{ {{ $sel }} }[5m])) > 0
+          for: 5m
+          labels:
+            severity: warning
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `Durable writes of a busy tenant are refused` | quote }}
+            description: {{ print `A tenant's write queue is full (max_queued_writes): its publishers get 503. Other tenants are unaffected.` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykittenantoverloaded" | quote }}
+            {{- end }}
+        {{- end }}
+    {{- end }}
+    {{- if (or (not (has "NotifyKitChannelFailures" $off)) (not (has "NotifyKitChannelBacklog" $off)) (not (has "NotifyKitChannelWorkerErrors" $off))) }}
+    - name: notifykit.channels
+      rules:
+        {{- if not (has "NotifyKitChannelFailures" $off) }}
+        - alert: NotifyKitChannelFailures
+          expr: |-
+            sum by (channel) (rate(notifykit_channel_deliveries_total{ {{ $sel }},outcome="failed" }[15m]))
+              / sum by (channel) (rate(notifykit_channel_deliveries_total{ {{ $sel }} }[15m]))
+              > {{ $t.channelFailureRatio }}
+          for: 15m
+          labels:
+            severity: warning
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `{{ $value | humanizePercentage }} of {{ $labels.channel }} attempts fail for good` | quote }}
+            description: {{ print `Deliveries through {{ $labels.channel }} are given up (rejected or out of attempts).` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitchannelfailures" | quote }}
+            {{- end }}
+        {{- end }}
+        {{- if not (has "NotifyKitChannelBacklog" $off) }}
+        - alert: NotifyKitChannelBacklog
+          expr: |-
+            histogram_quantile(0.99,
+              sum by (le, channel) (rate(notifykit_channel_queue_lag_seconds_bucket{ {{ $sel }} }[5m]))
+            ) > {{ $t.channelQueueLagP99Seconds }}
+          for: 10m
+          labels:
+            severity: warning
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `{{ $labels.channel }} deliveries wait {{ $value | humanizeDuration }} for a worker` | quote }}
+            description: {{ print `Workers don't keep up with {{ $labels.channel }} deliveries.` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitchannelbacklog" | quote }}
+            {{- end }}
+        {{- end }}
+        {{- if not (has "NotifyKitChannelWorkerErrors" $off) }}
+        - alert: NotifyKitChannelWorkerErrors
+          expr: |-
+            sum by (stage) (rate(notifykit_channel_worker_errors_total{ {{ $sel }} }[5m])) > 0
+          for: 10m
+          labels:
+            severity: warning
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `Channel workers keep failing at {{ $labels.stage }}` | quote }}
+            description: {{ print `Workers retry, but the {{ $labels.stage }} stage has been failing for 10 minutes.` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitchannelworkererrors" | quote }}
+            {{- end }}
+        {{- end }}
+    {{- end }}
+    {{- if (or (not (has "NotifyKitRedisSubscriptionDown" $off)) (not (has "NotifyKitNatsDisconnected" $off)) (not (has "NotifyKitKafkaConsumerLag" $off)) (not (has "NotifyKitKafkaOffsetReset" $off))) }}
+    - name: notifykit.brokers
+      rules:
+        {{- if not (has "NotifyKitRedisSubscriptionDown" $off) }}
+        - alert: NotifyKitRedisSubscriptionDown
+          expr: |-
+            min by (instance) (notifykit_redis_subscribed{ {{ $sel }} }) == 0
+          for: 2m
+          labels:
+            severity: warning
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `{{ $labels.instance }} lost its Redis subscription` | quote }}
+            description: {{ print `The node keeps re-subscribing; meanwhile its clients get no live events from other nodes.` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitredissubscriptiondown" | quote }}
+            {{- end }}
+        {{- end }}
+        {{- if not (has "NotifyKitNatsDisconnected" $off) }}
+        - alert: NotifyKitNatsDisconnected
+          expr: |-
+            min by (instance) (notifykit_nats_connected{ {{ $sel }} }) == 0
+          for: 2m
+          labels:
+            severity: warning
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `{{ $labels.instance }} is disconnected from NATS` | quote }}
+            description: {{ print `The node keeps reconnecting; meanwhile its clients get no live events from other nodes.` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitnatsdisconnected" | quote }}
+            {{- end }}
+        {{- end }}
+        {{- if not (has "NotifyKitKafkaConsumerLag" $off) }}
+        - alert: NotifyKitKafkaConsumerLag
+          expr: |-
+            max by (instance) (notifykit_kafka_consumer_lag{ {{ $sel }} }) > {{ $t.kafkaConsumerLag }}
+          for: 10m
+          labels:
+            severity: warning
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `{{ $labels.instance }} is {{ $value | humanize }} records behind on Kafka` | quote }}
+            description: {{ print `Events reach this node's clients late (not lost).` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitkafkaconsumerlag" | quote }}
+            {{- end }}
+        {{- end }}
+        {{- if not (has "NotifyKitKafkaOffsetReset" $off) }}
+        - alert: NotifyKitKafkaOffsetReset
+          expr: |-
+            sum by (instance) (increase(notifykit_kafka_offset_resets_total{ {{ $sel }} }[30m])) > 0
+          for: 0m
+          labels:
+            severity: warning
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `{{ $labels.instance }} fell behind Kafka's retention` | quote }}
+            description: {{ print `Records were deleted before the node read them; it reported a gap and re-read the store.` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitkafkaoffsetreset" | quote }}
+            {{- end }}
+        {{- end }}
+    {{- end }}
+    {{- if (or (not (has "NotifyKitForgedTokens" $off)) (not (has "NotifyKitJwksRefreshFailing" $off))) }}
+    - name: notifykit.auth
+      rules:
+        {{- if not (has "NotifyKitForgedTokens" $off) }}
+        - alert: NotifyKitForgedTokens
+          expr: |-
+            sum(rate(notifykit_auth_rejections_total{ {{ $sel }},reason=~"bad_signature|unknown_key" }[5m]))
+              > {{ $t.forgedTokensPerSecond }}
+          for: 5m
+          labels:
+            severity: warning
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `Tokens with bad signatures or unknown keys: {{ $value | humanize }}/s` | quote }}
+            description: {{ print `Forged tokens, or an issuer that signs with keys NotifyKit doesn't know.` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitforgedtokens" | quote }}
+            {{- end }}
+        {{- end }}
+        {{- if not (has "NotifyKitJwksRefreshFailing" $off) }}
+        - alert: NotifyKitJwksRefreshFailing
+          expr: |-
+            sum(increase(notifykit_auth_jwks_refreshes_total{ {{ $sel }},result="error" }[30m])) > 0
+            unless sum(increase(notifykit_auth_jwks_refreshes_total{ {{ $sel }},result="ok" }[30m])) > 0
+          for: 5m
+          labels:
+            severity: warning
+            {{- with $r.alertLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: {{ print `NotifyKit can't fetch the identity provider's keys` | quote }}
+            description: {{ print `JWKS refreshes have failed for 30 minutes. Cached keys still verify tokens, but a key rotation will lock users out.` | quote }}
+            {{- with $r.runbookUrl }}
+            runbook_url: {{ printf "%s#%s" . "notifykitjwksrefreshfailing" | quote }}
+            {{- end }}
+        {{- end }}
+    {{- end }}
+{{- end }}

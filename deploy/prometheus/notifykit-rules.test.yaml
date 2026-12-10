@@ -1,0 +1,243 @@
+# Unit tests for the chart's alerts (templates/prometheusrule.yaml), run by
+# check.sh: release "notifykit" in namespace "notifykit", so the alerts
+# select job=~"notifykit(-gateway|-worker)?" there.
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # Every node down: both alerts. Another release's targets don't count.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="notifykit",job="notifykit",instance="a"}'
+        values: "0x10"
+      - series: 'up{namespace="other",job="notifykit",instance="z"}'
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: NotifyKitDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "No NotifyKit node is up"
+              description: "Prometheus scrapes no healthy NotifyKit node: clients can't connect and publishers get errors."
+              runbook_url: "https://runbook.example/notifykit.md#notifykitdown"
+      - eval_time: 6m
+        alertname: NotifyKitNodeDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: notifykit
+              job: notifykit
+              instance: a
+            exp_annotations:
+              summary: "NotifyKit node a is down"
+              description: "a hasn't answered metrics scrapes for 5 minutes. Its clients reconnect to other nodes."
+              runbook_url: "https://runbook.example/notifykit.md#notifykitnodedown"
+
+  # Healthy nodes: nothing; a down node of another namespace isn't ours.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="notifykit",job="notifykit-gateway",instance="a"}'
+        values: "1x10"
+      - series: 'up{namespace="other",job="notifykit",instance="z"}'
+        values: "0x10"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: NotifyKitDown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: NotifyKitNodeDown
+        exp_alerts: []
+
+  # No relay leader.
+  - interval: 1m
+    input_series:
+      - series: 'notifykit_relay_leader{namespace="notifykit",job="notifykit-worker",instance="a"}'
+        values: "0x10"
+      - series: 'notifykit_relay_leader{namespace="notifykit",job="notifykit-worker",instance="b"}'
+        values: "0x10"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: NotifyKitRelayLeaderMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "No node relays durable notifications"
+              description: "Durable notifications are stored but not published: connected clients don't get them live (they get them on reconnect), and channels still deliver."
+              runbook_url: "https://runbook.example/notifykit.md#notifykitrelayleadermissing"
+      - eval_time: 5m
+        alertname: NotifyKitRelayLeaderDuplicated
+        exp_alerts: []
+
+  # Every worker gone: no relay_leader series at all, still an alert.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="notifykit",job="notifykit-gateway",instance="g"}'
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: NotifyKitRelayLeaderMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "No node relays durable notifications"
+              description: "Durable notifications are stored but not published: connected clients don't get them live (they get them on reconnect), and channels still deliver."
+              runbook_url: "https://runbook.example/notifykit.md#notifykitrelayleadermissing"
+
+  # Two leaders.
+  - interval: 1m
+    input_series:
+      - series: 'notifykit_relay_leader{namespace="notifykit",job="notifykit-worker",instance="a"}'
+        values: "1x10"
+      - series: 'notifykit_relay_leader{namespace="notifykit",job="notifykit-worker",instance="b"}'
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: NotifyKitRelayLeaderDuplicated
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "2 nodes claim the relay lease"
+              description: "Exactly one node may relay. Several mean the lease isn't exclusive (e.g. a transaction-mode pooler between NotifyKit and PostgreSQL)."
+              runbook_url: "https://runbook.example/notifykit.md#notifykitrelayleaderduplicated"
+      - eval_time: 5m
+        alertname: NotifyKitRelayLeaderMissing
+        exp_alerts: []
+
+  # One leader, the relay keeping up: neither.
+  - interval: 1m
+    input_series:
+      - series: 'notifykit_relay_leader{namespace="notifykit",job="notifykit-worker",instance="a"}'
+        values: "1x10"
+      - series: 'notifykit_relay_leader{namespace="notifykit",job="notifykit-worker",instance="b"}'
+        values: "0x10"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: NotifyKitRelayLeaderMissing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: NotifyKitRelayLeaderDuplicated
+        exp_alerts: []
+
+  # A saturated pool on one node only.
+  - interval: 1m
+    input_series:
+      - series: 'notifykit_postgres_pool_connections{namespace="notifykit",job="notifykit",instance="a",state="in_use"}'
+        values: "10x10"
+      - series: 'notifykit_postgres_pool_max_connections{namespace="notifykit",job="notifykit",instance="a"}'
+        values: "10x10"
+      - series: 'notifykit_postgres_pool_connections{namespace="notifykit",job="notifykit",instance="b",state="in_use"}'
+        values: "3x10"
+      - series: 'notifykit_postgres_pool_max_connections{namespace="notifykit",job="notifykit",instance="b"}'
+        values: "10x10"
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: NotifyKitPostgresPoolSaturated
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "a uses every PostgreSQL connection of its pool"
+              description: "Callers queue for a connection and time out after acquire_timeout."
+              runbook_url: "https://runbook.example/notifykit.md#notifykitpostgrespoolsaturated"
+
+  # Half of the webhook attempts given up; dead push tokens (gone) don't count.
+  - interval: 1m
+    input_series:
+      - series: 'notifykit_channel_deliveries_total{namespace="notifykit",job="notifykit-worker",instance="a",channel="webhook",outcome="failed"}'
+        values: "0+6x40"
+      - series: 'notifykit_channel_deliveries_total{namespace="notifykit",job="notifykit-worker",instance="a",channel="webhook",outcome="delivered"}'
+        values: "0+6x40"
+      - series: 'notifykit_channel_deliveries_total{namespace="notifykit",job="notifykit-worker",instance="a",channel="push",outcome="gone"}'
+        values: "0+60x40"
+      - series: 'notifykit_channel_deliveries_total{namespace="notifykit",job="notifykit-worker",instance="a",channel="push",outcome="delivered"}'
+        values: "0+60x40"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: NotifyKitChannelFailures
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              channel: webhook
+            exp_annotations:
+              summary: "50% of webhook attempts fail for good"
+              description: "Deliveries through webhook are given up (rejected or out of attempts)."
+              runbook_url: "https://runbook.example/notifykit.md#notifykitchannelfailures"
+
+  # A busy tenant's writes refused.
+  - interval: 1m
+    input_series:
+      # API nodes' Service (and job) is the release's own name.
+      - series: 'notifykit_postgres_tenant_busy_total{namespace="notifykit",job="notifykit",instance="a"}'
+        values: "0+10x20"
+      # Not one of this release's jobs.
+      - series: 'notifykit_postgres_tenant_busy_total{namespace="notifykit",job="notifykit-api",instance="z"}'
+        values: "0+10x20"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: NotifyKitTenantOverloaded
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Durable writes of a busy tenant are refused"
+              description: "A tenant's write queue is full (max_queued_writes): its publishers get 503. Other tenants are unaffected."
+              runbook_url: "https://runbook.example/notifykit.md#notifykittenantoverloaded"
+
+  # JWKS: failing with no success alerts; failing now and then doesn't.
+  - interval: 1m
+    input_series:
+      - series: 'notifykit_auth_jwks_refreshes_total{namespace="notifykit",job="notifykit",instance="a",result="error"}'
+        values: "0+1x40"
+      - series: 'notifykit_auth_jwks_refreshes_total{namespace="notifykit",job="notifykit",instance="a",result="ok"}'
+        values: "3x40"
+      - series: 'notifykit_auth_jwks_refreshes_total{namespace="notifykit",job="notifykit",instance="b",result="error"}'
+        values: "0+1x40"
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: NotifyKitJwksRefreshFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "NotifyKit can't fetch the identity provider's keys"
+              description: "JWKS refreshes have failed for 30 minutes. Cached keys still verify tokens, but a key rotation will lock users out."
+              runbook_url: "https://runbook.example/notifykit.md#notifykitjwksrefreshfailing"
+  - interval: 1m
+    input_series:
+      - series: 'notifykit_auth_jwks_refreshes_total{namespace="notifykit",job="notifykit",instance="a",result="error"}'
+        values: "0+1x40"
+      - series: 'notifykit_auth_jwks_refreshes_total{namespace="notifykit",job="notifykit",instance="a",result="ok"}'
+        values: "0+1x40"
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: NotifyKitJwksRefreshFailing
+        exp_alerts: []
+
+  # Delivery p99 above the threshold (1 s): every fan-out takes 2-5 s.
+  - interval: 1m
+    input_series:
+      - series: 'notifykit_delivery_latency_seconds_bucket{namespace="notifykit",job="notifykit-gateway",instance="a",delivery="durable",le="1"}'
+        values: "0x30"
+      - series: 'notifykit_delivery_latency_seconds_bucket{namespace="notifykit",job="notifykit-gateway",instance="a",delivery="durable",le="5"}'
+        values: "0+100x30"
+      - series: 'notifykit_delivery_latency_seconds_bucket{namespace="notifykit",job="notifykit-gateway",instance="a",delivery="durable",le="+Inf"}'
+        values: "0+100x30"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: NotifyKitDeliveryLatencyHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              delivery: durable
+            exp_annotations:
+              summary: "p99 durable delivery latency is 4.96s"
+              description: "From creation to fan-out, the 99th percentile of durable notifications is above 1s (design target: 200 ms)."
+              runbook_url: "https://runbook.example/notifykit.md#notifykitdeliverylatencyhigh"

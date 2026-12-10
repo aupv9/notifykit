@@ -1,0 +1,149 @@
+# Multi-node load test in local containers: NotifyKit nodes on PostgreSQL
+# and a broker, a load generator, and optionally Prometheus and Grafana.
+# Drive it with ./run.sh (see README.md here), which picks the profiles:
+#
+#   broker    redis | nats | kafka
+#   topology  all   (NODES nodes running every role)
+#             split (API_NODES api, GATEWAY_NODES gateway, WORKER_NODES worker)
+#   monitoring
+#
+# Every container is named nk-load-*. Nothing is published on the host
+# except Prometheus and Grafana, on random loopback ports.
+name: nk-load
+
+x-node: &node
+  image: notifykit/server:loadtest
+  pull_policy: never
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy, required: false }
+    nats: { condition: service_healthy, required: false }
+    kafka: { condition: service_healthy, required: false }
+  environment: &node-env
+    NOTIFYKIT_STORE: postgres
+    NOTIFYKIT_BROKER: ${BROKER:-redis}
+    NOTIFYKIT_POSTGRES__URL: postgres://notifykit:notifykit@postgres:5432/notifykit
+    NOTIFYKIT_POSTGRES__MAX_CONNECTIONS: ${PG_POOL:-20}
+    NOTIFYKIT_REDIS__URL: redis://redis:6379
+    NOTIFYKIT_NATS__URL: nats://nats:4222
+    NOTIFYKIT_KAFKA__BROKERS: kafka:9092
+    # Throwaway setup: dev auth (?tenant=&user=) on non-loopback addresses.
+    NOTIFYKIT_AUTH__ALLOW_INSECURE_DEV: "true"
+    # Heartbeats every 5 s, so clients notice a frozen node within seconds.
+    NOTIFYKIT_SSE__KEEP_ALIVE_SECS: "5"
+    NOTIFYKIT_GRPC__ENABLED: "false"
+    RUST_LOG: ${RUST_LOG:-info}
+  ulimits:
+    nofile: { soft: 1048576, hard: 1048576 }
+  cpus: ${NODE_CPUS:-1}
+  mem_limit: ${NODE_MEMORY:-1g}
+  restart: "no"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: notifykit
+      POSTGRES_PASSWORD: notifykit
+      POSTGRES_DB: notifykit
+    command: [postgres, -c, max_connections=500, -c, shared_buffers=256MB]
+    healthcheck:
+      test: [CMD, pg_isready, -U, notifykit, -d, notifykit]
+      interval: 1s
+      retries: 60
+    cpus: ${PG_CPUS:-2}
+
+  redis:
+    profiles: [redis]
+    image: redis:7-alpine
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 1s
+      retries: 60
+    cpus: ${BROKER_CPUS:-1}
+
+  nats:
+    profiles: [nats]
+    image: nats:2.11-alpine
+    command: [--http_port, "8222"]
+    healthcheck:
+      test: [CMD, wget, -qO-, http://127.0.0.1:8222/healthz]
+      interval: 1s
+      retries: 60
+    cpus: ${BROKER_CPUS:-1}
+
+  kafka:
+    profiles: [kafka]
+    image: apache/kafka-native:4.1.0
+    environment:
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      # Topics are NotifyKit's to create.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    healthcheck:
+      test: [CMD, nc, -z, 127.0.0.1, "9092"]
+      interval: 1s
+      retries: 60
+    cpus: ${BROKER_CPUS:-1}
+
+  # Topology "all": every node runs every role; one holds the relay lease.
+  node:
+    <<: *node
+    profiles: [all]
+
+  # Topology "split", as the Helm chart's split mode.
+  api:
+    <<: *node
+    profiles: [split]
+    environment:
+      <<: *node-env
+      NOTIFYKIT_ROLE: api
+  gateway:
+    <<: *node
+    profiles: [split]
+    environment:
+      <<: *node-env
+      NOTIFYKIT_ROLE: gateway
+  worker:
+    <<: *node
+    profiles: [split]
+    environment:
+      <<: *node-env
+      NOTIFYKIT_ROLE: worker
+
+  # The load generator: `./run.sh bench ...` (docker compose run).
+  bench:
+    profiles: [bench]
+    image: notifykit/bench:loadtest
+    pull_policy: never
+    ulimits:
+      nofile: { soft: 1048576, hard: 1048576 }
+    cpus: ${BENCH_CPUS:-2}
+
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=1d
+    volumes:
+      - ./.out/prometheus:/etc/prometheus:ro
+    ports: ["127.0.0.1::9090"]
+
+  grafana:
+    profiles: [monitoring]
+    image: grafana/grafana:11.6.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/notifykit.json
+    volumes:
+      - ./grafana:/etc/grafana/provisioning:ro
+      - ../helm/notifykit/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["127.0.0.1::3000"]

@@ -1,0 +1,5 @@
+target
+.idea
+.git
+**/*.log
+deploy/loadtest/.out

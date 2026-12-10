@@ -1,0 +1,15 @@
+/target
+.ohmyrust/
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+
+# Load test output (deploy/loadtest/run.sh)
+deploy/loadtest/.out/
+
+# Python tool caches (the SDK's own .gitignore covers .venv, dist, …)
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/

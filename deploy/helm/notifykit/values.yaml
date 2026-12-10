@@ -1,0 +1,196 @@
+# Several replicas need broker=redis and store=postgres (the defaults here).
+replicaCount: 2
+
+# One Deployment doing everything (default), or one per role:
+# * api: publishing, inbox, devices, delivery reports, gRPC Publish; scales
+#   on requests (CPU).
+# * gateway: SSE, WebSocket, gRPC Subscribe; scales on open connections.
+# * worker: the outbox relay, channel deliveries, retention; scales on queue
+#   lag (notifykit_channel_queue_lag_seconds).
+# The Service keeps the release's name and reaches the API; streams have
+# their own Service (<release>-gateway), and the ingress routes /v1/stream and
+# /v1/ws there. gRPC clients publish through the first and subscribe through
+# the second. Needs store=postgres and broker=redis, nats or kafka.
+# Unset values (replicaCount, resources, autoscaling) fall back to the
+# top-level ones.
+split:
+  enabled: false
+  api:
+    replicaCount: 2
+    resources: {}
+    autoscaling: {}
+  gateway:
+    replicaCount: 2
+    resources: {}
+    autoscaling: {}
+  worker:
+    replicaCount: 2
+    resources: {}
+    autoscaling: {}
+
+image:
+  repository: notifykit/server
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Plain settings, passed as NOTIFYKIT_<KEY> environment variables; nested
+# keys are joined with "__" (see the server's README section on config).
+config:
+  # redis, nats or kafka (see the README's "Choosing a broker").
+  BROKER: redis
+  STORE: postgres
+  REDIS__ROUTING: targeted
+  AUTH__MODE: jwt
+  AUTH__ISSUER: ""
+  AUTH__AUDIENCE: notifykit
+  ENGINE__RETENTION_SECS: "2592000"
+  TRACING__OTLP_ENDPOINT: ""
+  TRACING__SAMPLE_RATIO: "0.1"
+  # Browser apps on other origins (comma-separated, e.g.
+  # "https://app.example.com,https://admin.example.com"). Also the origins
+  # allowed to open WebSockets besides the server's own.
+  CORS__ALLOWED_ORIGINS: ""
+  # External delivery (see the README's "External delivery"); secrets go in
+  # existingSecret. Plain settings, e.g.:
+  # CHANNELS__EMAIL__FROM: "Notifications <noreply@example.com>"
+  # CHANNELS__APNS__KEY_ID: "ABC123DEFG"
+  # CHANNELS__APNS__TEAM_ID: "TEAM123456"
+  # CHANNELS__APNS__TOPIC: "com.example.app"
+  # CHANNELS__MAX_ATTEMPTS: "10"
+  # Tenants manage their own webhook endpoints through /v1/webhooks:
+  # CHANNELS__TENANT_WEBHOOKS__ENABLED: "true"
+  # CHANNELS__TENANT_WEBHOOKS__MAX_PER_TENANT: "20"
+
+# Name of an existing Secret whose keys are environment variable names, for
+# anything sensitive: NOTIFYKIT_REDIS__URL (or NOTIFYKIT_NATS__URL, or
+# NOTIFYKIT_KAFKA__BROKERS + NOTIFYKIT_KAFKA__SASL_PASSWORD),
+# NOTIFYKIT_POSTGRES__URL, NOTIFYKIT_AUTH__HS256_SECRET, and for external
+# delivery NOTIFYKIT_CHANNELS__WEBHOOKS (endpoints with their secrets, e.g.
+# '[{name="billing", url="https://…", secret="whsec_…", event_types=["ORDER_*"]}]'),
+# NOTIFYKIT_CHANNELS__EMAIL__SMTP_URL, NOTIFYKIT_CHANNELS__FCM__SERVICE_ACCOUNT_JSON,
+# NOTIFYKIT_CHANNELS__APNS__KEY. Never put those in `config`.
+existingSecret: ""
+
+# Extra environment variables (full names), e.g. RUST_LOG.
+extraEnv: []
+
+service:
+  type: ClusterIP
+  port: 80
+
+# gRPC API (Publish, Subscribe) on its own port; the Service exposes it as
+# `grpc` (h2c). gRPC load balancing is per connection, so long-lived
+# Subscribe streams spread over pods as clients reconnect.
+grpc:
+  enabled: true
+  port: 9090
+
+# SSE needs a proxy that doesn't buffer and doesn't time out idle streams.
+ingress:
+  enabled: false
+  className: ""
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+  hosts: []
+  # - host: notify.example.com
+  tls: []
+
+metrics:
+  enabled: true
+  port: 9464
+  serviceMonitor:
+    # Needs the Prometheus Operator CRDs.
+    enabled: false
+    interval: 30s
+    labels: {}
+  # Alerts (a PrometheusRule; needs the Prometheus Operator CRDs). Each one
+  # is explained in docs/runbook.md, in the section named after it.
+  prometheusRule:
+    enabled: false
+    # Labels the operator's ruleSelector looks for, e.g. with
+    # kube-prometheus-stack: release: <its release name>.
+    labels: {}
+    # Added to every alert, e.g. team: notifications.
+    alertLabels: {}
+    # Where the runbook is published: alerts link to <runbookUrl>#<alert name
+    # in lower case>, e.g. https://git.example.com/notifykit/-/blob/main/docs/runbook.md
+    runbookUrl: ""
+    # Alert names to leave out, e.g. [NotifyKitVersionSkew]. The relay alerts
+    # are left out by themselves with config.STORE=memory.
+    disabled: []
+    thresholds:
+      # Creation to fan-out, p99 (design target 0.2).
+      deliveryLatencyP99Seconds: 1
+      # Creation to relay publish, p99.
+      relayLagP99Seconds: 10
+      storeLatencyP99Seconds: 1
+      # Share of API requests answered 5xx.
+      httpErrorRatio: 0.05
+      # Share of connections closed as slow consumers.
+      evictionRatio: 0.05
+      brokerGapsPer15m: 5
+      # Share of channel attempts given up.
+      channelFailureRatio: 0.1
+      # Due to picked up by a worker, p99.
+      channelQueueLagP99Seconds: 60
+      kafkaConsumerLag: 10000
+      # Tokens with bad signatures or unknown keys.
+      forgedTokensPerSecond: 1
+  # A Grafana dashboard in a ConfigMap, for Grafana's dashboard sidecar
+  # (kube-prometheus-stack imports ConfigMaps with the label below). The
+  # JSON is also in deploy/helm/notifykit/dashboards/ to import by hand.
+  grafanaDashboard:
+    enabled: false
+    labels:
+      grafana_dashboard: "1"
+    # e.g. grafana_folder: NotifyKit (with the sidecar's folderAnnotation).
+    annotations: {}
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+
+# On shutdown, wait this long before SIGTERM so the pod leaves the Service
+# endpoints first; streams then reconnect to other pods, not to this one.
+preStopSleepSeconds: 5
+terminationGracePeriodSeconds: 30
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []

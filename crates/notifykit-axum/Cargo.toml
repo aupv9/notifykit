@@ -1,0 +1,70 @@
+[package]
+name = "notifykit-axum"
+description = "Axum integration for NotifyKit: SSE stream and REST publish endpoints"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+# Bearer-token (JWT / OIDC) authentication via notifykit-auth.
+jwt = ["dep:notifykit-auth"]
+# `GET /ws`: notifications over a WebSocket.
+websocket = ["axum/ws"]
+# The HTTP API as an OpenAPI 3.1 document (utoipa), served at /openapi.json.
+openapi = ["dep:utoipa", "notifykit-core/openapi", "notifykit-types/openapi"]
+
+[dependencies]
+notifykit-core.workspace = true
+notifykit-types.workspace = true
+
+notifykit-auth = { workspace = true, optional = true }
+
+async-trait.workspace = true
+axum.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+metrics.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["time", "macros"] }
+tracing.workspace = true
+utoipa = { workspace = true, optional = true }
+
+[dev-dependencies]
+jsonwebtoken.workspace = true
+metrics-exporter-prometheus.workspace = true
+notifykit-broker-memory.workspace = true
+notifykit-storage-memory.workspace = true
+
+http-body-util.workspace = true
+jsonschema = { version = "0.65", default-features = false }
+stats_alloc = "0.1.10"
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net"] }
+tower = { workspace = true, features = ["util"] }
+tokio-tungstenite.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "jwt"
+required-features = ["jwt"]
+
+[[test]]
+name = "websocket"
+required-features = ["websocket"]
+
+[[test]]
+name = "openapi"
+required-features = ["openapi", "websocket"]
+
+[[test]]
+name = "connection_cost"
+required-features = ["openapi", "websocket"]
+
+[[example]]
+name = "ws_client"
+required-features = ["websocket"]

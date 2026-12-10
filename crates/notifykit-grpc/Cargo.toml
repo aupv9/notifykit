@@ -1,0 +1,39 @@
+[package]
+name = "notifykit-grpc"
+description = "gRPC API for NotifyKit (Tonic): publish, and subscribe to a user's notifications"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+# The contract ships with the crate, for SDKs in other languages too.
+include = ["src/**", "proto/**", "build.rs", "Cargo.toml", "LICENSE-*"]
+
+[dependencies]
+notifykit-axum.workspace = true
+notifykit-core.workspace = true
+notifykit-types.workspace = true
+
+chrono.workspace = true
+futures-util.workspace = true
+prost.workspace = true
+prost-types.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["time", "macros"] }
+tonic.workspace = true
+tonic-prost.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+protox.workspace = true
+tonic-prost-build.workspace = true
+
+[dev-dependencies]
+notifykit-broker-memory.workspace = true
+notifykit-storage-memory.workspace = true
+
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net"] }
+tokio-stream = { workspace = true, features = ["net"] }
+
+[lints]
+workspace = true

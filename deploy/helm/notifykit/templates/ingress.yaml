@@ -1,0 +1,50 @@
+{{- if .Values.ingress.enabled }}
+{{- $api := include "notifykit.serviceName" (list . "api") }}
+{{- $streams := $api }}
+{{- if .Values.split.enabled }}
+{{- $streams = include "notifykit.serviceName" (list . "gateway") }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "notifykit.fullname" . }}
+  labels:
+    {{- include "notifykit.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range .Values.ingress.hosts }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          {{- if $.Values.split.enabled }}
+          # Streams go to the gateways, everything else to the API.
+          {{- range list "/v1/stream" "/v1/ws" }}
+          - path: {{ . }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $streams }}
+                port:
+                  name: http
+          {{- end }}
+          {{- end }}
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $api }}
+                port:
+                  name: http
+    {{- end }}
+{{- end }}

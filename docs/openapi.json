@@ -1,0 +1,2314 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "NotifyKit",
+    "description": "Notifications: publish them, stream them live (SSE, WebSocket), keep them in an inbox, and deliver them to webhooks, email and push.\n\nAuthentication depends on the server's `auth.mode`: in `jwt` mode, users send their token (`Authorization: Bearer`, or `?access_token=` where a browser can't set headers) and services publish with a token carrying the `notifykit:publish` scope. In `dev` mode the server trusts the `x-notifykit-tenant` / `x-notifykit-user` headers and anyone may publish.\n\nErrors are `{\"error\": \"<code>\", \"message\": \"<detail>\"}`.",
+    "license": {
+      "name": "MIT OR Apache-2.0",
+      "identifier": "MIT OR Apache-2.0"
+    },
+    "version": "0.1.0"
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "This server"
+    }
+  ],
+  "paths": {
+    "/v1/devices": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "The user's push devices.",
+        "operationId": "listDevices",
+        "responses": {
+          "200": {
+            "description": "The user's push devices",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "External delivery isn't enabled (`not_enabled`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_identity": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Register a push device for this user, or move it to them from whoever\nhad it. Call it whenever the platform hands the app a token.",
+        "operationId": "registerDevice",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceRegistration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Registered"
+          },
+          "401": {
+            "description": "No or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unknown platform or bad token (`invalid_device`), bad body (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "External delivery isn't enabled (`not_enabled`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_identity": []
+          }
+        ]
+      }
+    },
+    "/v1/devices/{platform}/{token}": {
+      "delete": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Unregister one of the user's push devices.",
+        "operationId": "unregisterDevice",
+        "parameters": [
+          {
+            "name": "platform",
+            "in": "path",
+            "description": "`fcm` or `apns`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The device token, percent-encoded.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Unregistered"
+          },
+          "401": {
+            "description": "No or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This user has no such device (`not_found`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "External delivery isn't enabled (`not_enabled`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_identity": []
+          }
+        ]
+      }
+    },
+    "/v1/inbox": {
+      "get": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "The user's durable notifications, newest first, with read state.",
+        "operationId": "inbox",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only items older than this cursor (a previous page's `next_before`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, default 20.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "unread",
+            "in": "query",
+            "description": "Only unread items.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboxPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad parameters (`invalid_cursor`, `invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_identity": []
+          }
+        ]
+      }
+    },
+    "/v1/inbox/read-all": {
+      "post": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "Mark everything read, or everything up to a cursor. Never beyond the\nnewest notification, so a future cursor can't pre-read what comes next.",
+        "operationId": "markAllRead",
+        "requestBody": {
+          "description": "Optional; empty means everything so far.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ReadAll"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The watermark now in effect",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadThrough"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad body (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_identity": []
+          }
+        ]
+      }
+    },
+    "/v1/inbox/unread-count": {
+      "get": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "How many of the user's notifications are unread.",
+        "operationId": "unreadCount",
+        "responses": {
+          "200": {
+            "description": "How many are unread",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadCount"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_identity": []
+          }
+        ]
+      }
+    },
+    "/v1/inbox/{id}/read": {
+      "post": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "Mark one notification read. Idempotent.",
+        "operationId": "markRead",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The notification's id.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/NotificationId"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Read"
+          },
+          "400": {
+            "description": "Not a notification id (`invalid_id`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not in this user's inbox (`not_found`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_identity": []
+          }
+        ]
+      }
+    },
+    "/v1/notifications": {
+      "post": {
+        "tags": [
+          "publish"
+        ],
+        "summary": "Accept a notification.",
+        "description": "Ephemeral notifications go to whoever is connected now. Durable ones are\nstored first, replayed to clients that reconnect, kept in the inbox, and\nmay go out through external channels (`channels`, and webhook\nsubscriptions). A repeated `idempotency_key` returns the first receipt\nwith `duplicate: true`.",
+        "operationId": "publish",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Notification"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendReceipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid service token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token can't publish to this tenant (`forbidden_tenant`) or lacks the publish scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload too large (`payload_too_large`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid (`invalid_notification`, `invalid_request`), or a channel the server doesn't have (`channel_unavailable`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unable to accept (`unavailable`, `shutting_down`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/notifications/{id}/deliveries": {
+      "get": {
+        "tags": [
+          "publish"
+        ],
+        "summary": "What became of a durable notification's external deliveries (webhooks,\nemail, push). Device tokens are masked. Same credentials and tenant scope\nas publishing.",
+        "operationId": "deliveryReport",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The notification's id.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/NotificationId"
+            }
+          },
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "description": "Its tenant.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TenantId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing `tenant_id` or not a notification id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid service token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another tenant (`forbidden_tenant`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such durable notification in this tenant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "External delivery isn't enabled (`not_enabled`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/stream": {
+      "get": {
+        "tags": [
+          "stream"
+        ],
+        "summary": "The user's live notifications, as Server-Sent Events.",
+        "description": "The first frame is `retry: <ms>` and `id: <position>` without data: the\nstream's starting position. Each notification is `event: <type>`,\n`data: <ReceivedNotification JSON>`, and `id: <cursor>` when durable.\n`:heartbeat` comments keep the connection alive. When the credentials\nexpire, `event: notifykit.reauthenticate` precedes the end of the stream.\nReconnect with `Last-Event-ID` (or `?last_event_id=`) to get what was\nmissed.",
+        "operationId": "stream",
+        "parameters": [
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "description": "Resume after this cursor.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "last_event_id",
+            "in": "query",
+            "description": "The same, for clients that can't set headers.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The event stream",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a cursor this server issued, or ahead of the tenant's notifications, e.g. after a restore (`invalid_last_event_id`): reconnect without it and reload the inbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Live delivery or replay temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "access_token": []
+          },
+          {
+            "dev_identity": []
+          }
+        ]
+      }
+    },
+    "/v1/webhooks": {
+      "get": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "The tenant's webhook endpoints.",
+        "operationId": "listWebhooks",
+        "parameters": [
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "description": "The tenant.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TenantId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Oldest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpointList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing `tenant_id`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid service token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another tenant (`forbidden_tenant`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Register a webhook endpoint for the tenant.",
+        "description": "Durable notifications of the tenant whose type matches `event_types` are\nPOSTed to it, signed per Standard Webhooks with the returned `secret`\n(kept by NotifyKit, shown only now and on rotation).",
+        "operationId": "createWebhook",
+        "parameters": [
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "description": "The tenant.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TenantId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookEndpointCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpointWithSecret"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing `tenant_id`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid service token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another tenant (`forbidden_tenant`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant has as many endpoints as allowed (`limit_reached`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A URL or filter the server refuses (`invalid_endpoint`), a bad body (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/webhooks/{id}": {
+      "get": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "One webhook endpoint.",
+        "operationId": "getWebhook",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The endpoint's id (`wh_…`).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "description": "The tenant.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TenantId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The endpoint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpointView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing `tenant_id`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid service token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another tenant (`forbidden_tenant`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such endpoint in this tenant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Delete a webhook endpoint. Its pending deliveries then fail.",
+        "operationId": "deleteWebhook",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The endpoint's id (`wh_…`).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "description": "The tenant.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TenantId"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "400": {
+            "description": "Missing `tenant_id`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid service token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another tenant (`forbidden_tenant`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such endpoint in this tenant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Change a webhook endpoint: its URL, description, filter, or whether it's\nenabled. Checked like a new one.",
+        "operationId": "updateWebhook",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The endpoint's id (`wh_…`).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "description": "The tenant.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TenantId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookEndpointPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The endpoint as it now is",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpointView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing `tenant_id`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid service token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another tenant (`forbidden_tenant`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such endpoint in this tenant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A URL or filter the server refuses, a bad body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/webhooks/{id}/rotate-secret": {
+      "post": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Replace the signing secret. The old one keeps signing too for\n`grace_secs`, so receivers can switch without missing deliveries.",
+        "operationId": "rotateWebhookSecret",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The endpoint's id (`wh_…`).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "description": "The tenant.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TenantId"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Optional.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RotateSecret"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The endpoint with its new secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpointWithSecret"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing `tenant_id`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid service token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another tenant (`forbidden_tenant`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such endpoint in this tenant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A bad body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/ws": {
+      "get": {
+        "tags": [
+          "stream"
+        ],
+        "summary": "The same notifications over a WebSocket, with in-band token renewal.",
+        "description": "Frames are JSON text with an `op`: `hello {position}` first, then\n`notification {data}`; the client may send `authenticate {token}` and\n`ping`. Close codes: 4001 credentials expired, 4002 reconnect with\n`last_event_id`, 1011 replay failed. Browsers may connect only from an\nallowed origin (`cors.allowed_origins`).",
+        "operationId": "websocket",
+        "parameters": [
+          {
+            "name": "last_event_id",
+            "in": "query",
+            "description": "Resume after this cursor.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Switching to the WebSocket protocol"
+          },
+          "400": {
+            "description": "Not a cursor this server issued, or ahead of the tenant's notifications, e.g. after a restore (`invalid_last_event_id`): reconnect without it and reload the inbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser from an origin that isn't allowed (`forbidden_origin`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "access_token": []
+          },
+          {
+            "dev_identity": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Channels": {
+        "type": "object",
+        "description": "`\"channels\"` in a publish request: `{\"push\": {...}, \"email\": {...}}`.",
+        "properties": {
+          "push": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PushMessage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "email": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EmailMessage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "Cursor": {
+        "type": "string",
+        "description": "A durable notification's position in its tenant's stream. Opaque: compare only for equality, and never across tenants.",
+        "examples": [
+          "1796828441733436"
+        ],
+        "pattern": "^[0-9]+$"
+      },
+      "DeliveryMode": {
+        "type": "string",
+        "description": "Delivery guarantee requested by the sender.",
+        "enum": [
+          "ephemeral",
+          "durable"
+        ]
+      },
+      "DeliveryReport": {
+        "type": "object",
+        "description": "A notification's external deliveries.",
+        "required": [
+          "dispatching",
+          "deliveries"
+        ],
+        "properties": {
+          "dispatching": {
+            "type": "boolean",
+            "description": "Still waiting to be dispatched: its deliveries aren't known yet."
+          },
+          "deliveries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeliveryStatus"
+            }
+          }
+        }
+      },
+      "DeliveryState": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "delivered",
+          "failed"
+        ]
+      },
+      "DeliveryStatus": {
+        "type": "object",
+        "description": "One delivery of a notification, as reported to publishers.",
+        "required": [
+          "channel",
+          "destination",
+          "state",
+          "attempts"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "recipient": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UserId",
+                "description": "For device destinations: whose device it is."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/DeliveryState"
+          },
+          "attempts": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "next_attempt_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "For pending deliveries."
+          },
+          "delivered_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "Device": {
+        "type": "object",
+        "required": [
+          "platform",
+          "token",
+          "registered_at"
+        ],
+        "properties": {
+          "platform": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "registered_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "DeviceList": {
+        "type": "object",
+        "required": [
+          "devices"
+        ],
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Device"
+            },
+            "description": "Oldest registration first."
+          }
+        }
+      },
+      "DeviceRegistration": {
+        "type": "object",
+        "required": [
+          "platform",
+          "token"
+        ],
+        "properties": {
+          "platform": {
+            "type": "string",
+            "description": "`fcm` (Android, web) or `apns` (Apple).",
+            "examples": [
+              "fcm"
+            ]
+          },
+          "token": {
+            "type": "string",
+            "description": "The token the platform's push service gave the app.",
+            "maxLength": 4096,
+            "minLength": 1
+          }
+        }
+      },
+      "EmailMessage": {
+        "type": "object",
+        "description": "Sent to the listed addresses, one message per address. The recipients'\naddresses come from the publisher: NotifyKit keeps no address book.",
+        "required": [
+          "to",
+          "subject"
+        ],
+        "properties": {
+          "to": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "subject": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Plain text body. At least one of `text` and `html` is required."
+          },
+          "html": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reply_to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "description": "`{\"error\", \"message\"}`, every error's body.",
+        "required": [
+          "error",
+          "message"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Machine-readable: `invalid_notification`, `unauthorized`, `forbidden_tenant`, …"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "examples": [
+          {
+            "error": "invalid_notification",
+            "message": "event_type must be between 1 and 64 characters"
+          }
+        ]
+      },
+      "EventType": {
+        "type": "string",
+        "description": "The application's name for the event; also the SSE `event:`. Letters, digits, `-`, `_`, `.`.",
+        "examples": [
+          "ORDER_COMPLETED"
+        ],
+        "maxLength": 64,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9._-]+$"
+      },
+      "InboxItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "cursor",
+          "type",
+          "created_at",
+          "payload",
+          "read"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/NotificationId"
+          },
+          "cursor": {
+            "$ref": "#/components/schemas/Cursor"
+          },
+          "type": {
+            "$ref": "#/components/schemas/EventType"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "payload": {},
+          "read": {
+            "type": "boolean",
+            "description": "Read state is per user, shared by all their devices."
+          }
+        }
+      },
+      "InboxPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InboxItem"
+            },
+            "description": "Newest first."
+          },
+          "next_before": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Cursor",
+                "description": "Pass as `before` for the next page; `null` on the last one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Notification": {
+        "type": "object",
+        "description": "A request to notify someone. This is the public input contract for both\nthe embedded API and `POST /v1/notifications`.",
+        "required": [
+          "tenant_id",
+          "target",
+          "event_type"
+        ],
+        "properties": {
+          "tenant_id": {
+            "$ref": "#/components/schemas/TenantId"
+          },
+          "target": {
+            "$ref": "#/components/schemas/Target"
+          },
+          "event_type": {
+            "$ref": "#/components/schemas/EventType"
+          },
+          "delivery_mode": {
+            "$ref": "#/components/schemas/DeliveryMode"
+          },
+          "idempotency_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Deduplicates retries within a tenant. Only honoured for durable\nnotifications, since ephemeral ones are never stored.",
+            "maxLength": 255,
+            "minLength": 1
+          },
+          "payload": {
+            "description": "Application payload: any JSON value, delivered byte for byte."
+          },
+          "channels": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Channels",
+                "description": "External delivery besides streams and the inbox (durable only)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "NotificationId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "A notification's id (UUIDv7: ids sort by creation time).",
+        "examples": [
+          "01a25b52-3268-74d8-942e-228378295473"
+        ]
+      },
+      "PushMessage": {
+        "type": "object",
+        "description": "Sent to every registered device of every recipient.",
+        "required": [
+          "title",
+          "body"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "description": "Extra key/value pairs for the app (FCM `data`, APNs custom keys).",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReadAll": {
+        "type": "object",
+        "properties": {
+          "through": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Cursor",
+                "description": "Mark read up to and including this cursor; default: everything so far."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ReadThrough": {
+        "type": "object",
+        "required": [
+          "read_through"
+        ],
+        "properties": {
+          "read_through": {
+            "$ref": "#/components/schemas/Cursor",
+            "description": "Everything at or below it is read."
+          }
+        }
+      },
+      "ReceivedNotification": {
+        "type": "object",
+        "description": "A notification as users receive it: the SSE `data:`, the WebSocket\n`data`, an inbox item without `read`. (Streams can't reference it in\nOpenAPI 3.1, hence listed on its own.)",
+        "required": [
+          "id",
+          "type",
+          "created_at",
+          "payload"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/NotificationId"
+          },
+          "cursor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Cursor",
+                "description": "Durable notifications only."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": {
+            "$ref": "#/components/schemas/EventType"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "payload": {
+            "description": "The payload it was published with."
+          }
+        }
+      },
+      "RotateSecret": {
+        "type": "object",
+        "properties": {
+          "grace_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How long the old secret keeps signing too; default a day, at most a week.",
+            "minimum": 0
+          }
+        }
+      },
+      "SendReceipt": {
+        "type": "object",
+        "description": "What the server accepted.",
+        "required": [
+          "id",
+          "duplicate"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/NotificationId"
+          },
+          "cursor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Cursor",
+                "description": "Set for durable notifications."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "duplicate": {
+            "type": "boolean",
+            "description": "The idempotency key was seen before; nothing new was stored or sent."
+          }
+        }
+      },
+      "Target": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A single user: `{\"type\": \"user\", \"id\": \"user-123\"}`.",
+            "required": [
+              "id",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/UserId"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "user"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A list of users: `{\"type\": \"users\", \"ids\": [\"a\", \"b\"]}`.",
+            "required": [
+              "ids",
+              "type"
+            ],
+            "properties": {
+              "ids": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/UserId"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "users"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Every connected user of the tenant: `{\"type\": \"broadcast\"}`.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "broadcast"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Who inside the tenant should receive a notification."
+      },
+      "TenantId": {
+        "type": "string",
+        "description": "An isolated tenant. Letters, digits, `-`, `_`, `.`, `@`.",
+        "examples": [
+          "company-001"
+        ],
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9._@-]+$"
+      },
+      "UnreadCount": {
+        "type": "object",
+        "required": [
+          "unread"
+        ],
+        "properties": {
+          "unread": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "UserId": {
+        "type": "string",
+        "description": "A user within a tenant. Letters, digits, `-`, `_`, `.`, `@`.",
+        "examples": [
+          "user-123"
+        ],
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9._@-]+$"
+      },
+      "WebhookEndpointCreate": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "`https://…` on a public address (the server's policy may allow more).",
+            "examples": [
+              "https://hooks.example.com/notifykit"
+            ],
+            "maxLength": 2048
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "event_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Event types it receives; `ORDER_*` matches a prefix; empty: all."
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Default `true`."
+          }
+        }
+      },
+      "WebhookEndpointList": {
+        "type": "object",
+        "required": [
+          "endpoints"
+        ],
+        "properties": {
+          "endpoints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebhookEndpointView"
+            },
+            "description": "Oldest first."
+          }
+        }
+      },
+      "WebhookEndpointPatch": {
+        "type": "object",
+        "description": "Fields to change; absent ones stay.",
+        "properties": {
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "event_types": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      },
+      "WebhookEndpointView": {
+        "type": "object",
+        "description": "A webhook endpoint, without its secret.",
+        "required": [
+          "id",
+          "url",
+          "description",
+          "event_types",
+          "enabled",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`wh_…`; also the `destination` of its deliveries."
+          },
+          "url": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "event_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "previous_secret_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until then, a rotated-out secret signs too."
+          }
+        }
+      },
+      "WebhookEndpointWithSecret": {
+        "type": "object",
+        "description": "A webhook endpoint with its signing secret, shown only when it's created\nand when the secret is rotated.",
+        "required": [
+          "id",
+          "url",
+          "description",
+          "event_types",
+          "enabled",
+          "created_at",
+          "updated_at",
+          "secret"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "event_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "previous_secret_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "secret": {
+            "type": "string",
+            "description": "`whsec_…`: verify `webhook-signature` with it (Standard Webhooks)."
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "access_token": {
+        "type": "apiKey",
+        "in": "query",
+        "name": "access_token",
+        "description": "A user's token in the query, for browsers' EventSource and WebSocket (`auth.query_token`). Keep such tokens short-lived."
+      },
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "A user's token (streams, inbox, devices) or a service's (publishing, delivery reports)."
+      },
+      "dev_identity": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-notifykit-user",
+        "description": "Dev mode only: the claimed user, with `x-notifykit-tenant` (or `?tenant=&user=`)."
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "publish",
+      "description": "For services: accept notifications, follow their delivery."
+    },
+    {
+      "name": "stream",
+      "description": "For users: live notifications."
+    },
+    {
+      "name": "inbox",
+      "description": "For users: stored notifications and read state."
+    },
+    {
+      "name": "devices",
+      "description": "For users: push devices."
+    },
+    {
+      "name": "webhooks",
+      "description": "For services: the tenant's own webhook endpoints."
+    }
+  ]
+}

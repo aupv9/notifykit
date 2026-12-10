@@ -1,0 +1,33 @@
+{
+  "name": "@notifykit/client",
+  "version": "0.1.0",
+  "description": "NotifyKit client: publish notifications, read a user's inbox, and stream notifications live. Browsers, Node, Deno and Bun; no dependencies.",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test test/sse.test.ts test/client.test.ts",
+    "test:conformance": "python3 ../harness/run.py -- node --test --test-concurrency=4 test/conformance.test.ts",
+    "test:browser": "npm run build && python3 ../harness/run.py -- node --test test/browser.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}

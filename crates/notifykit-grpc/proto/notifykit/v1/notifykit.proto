@@ -1,0 +1,134 @@
+// NotifyKit gRPC API, v1.
+//
+// The same semantics as the REST and SSE endpoints (see the README):
+// * Credentials go in metadata, as for HTTP: `authorization: Bearer <jwt>`
+//   (or, in dev mode only, `x-notifykit-tenant` / `x-notifykit-user`).
+// * Durable notifications get a per-tenant cursor. A subscriber that keeps
+//   the last cursor it received can resubscribe from it and miss nothing.
+// * Ephemeral notifications have no cursor and are never replayed.
+syntax = "proto3";
+
+package notifykit.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service Notifications {
+  // Accepts a notification, for backend services. A durable one is stored
+  // before this returns. Needs publish permission for the tenant.
+  rpc Publish(PublishRequest) returns (PublishResponse);
+
+  // The authenticated user's notifications: first an `Opened` frame, then
+  // missed durable notifications after `after_cursor`, then live ones.
+  //
+  // The stream ends with UNAVAILABLE when the server closes it (shutdown,
+  // or the client read too slowly): resubscribe from the last cursor. It
+  // ends after a `Reauthenticate` frame when the credentials expire.
+  rpc Subscribe(SubscribeRequest) returns (stream SubscribeResponse);
+}
+
+message PublishRequest {
+  string tenant_id = 1;
+  Target target = 2;
+  // e.g. "ORDER_COMPLETED"; clients dispatch on it.
+  string event_type = 3;
+  DeliveryMode delivery_mode = 4;
+  // Deduplicates retries of durable notifications within the tenant.
+  optional string idempotency_key = 5;
+  // A JSON document, delivered byte for byte. Empty means `null`.
+  string payload_json = 6;
+  // External delivery besides streams and the inbox. Durable only.
+  Channels channels = 7;
+}
+
+message Channels {
+  // To every registered device of every recipient.
+  PushMessage push = 1;
+  // To the listed addresses, one message each.
+  EmailMessage email = 2;
+}
+
+message PushMessage {
+  string title = 1;
+  string body = 2;
+  // Extra key/value pairs for the app (FCM data, APNs custom keys).
+  map<string, string> data = 3;
+}
+
+message EmailMessage {
+  repeated string to = 1;
+  string subject = 2;
+  // At least one of text and html.
+  optional string text = 3;
+  optional string html = 4;
+  optional string reply_to = 5;
+}
+
+message Target {
+  oneof kind {
+    string user = 1;
+    UserList users = 2;
+    // Every connected user of the tenant.
+    Broadcast broadcast = 3;
+  }
+}
+
+message UserList {
+  repeated string ids = 1;
+}
+
+message Broadcast {}
+
+enum DeliveryMode {
+  // Same as EPHEMERAL, the REST default.
+  DELIVERY_MODE_UNSPECIFIED = 0;
+  // Delivered to whoever is connected now; never stored.
+  DELIVERY_MODE_EPHEMERAL = 1;
+  // Stored first; delivered now and replayed after reconnects.
+  DELIVERY_MODE_DURABLE = 2;
+}
+
+message PublishResponse {
+  // UUID of the notification (the original one for a duplicate).
+  string id = 1;
+  // Durable notifications only.
+  optional uint64 cursor = 2;
+  // The idempotency key was used before; nothing new was sent.
+  bool duplicate = 3;
+}
+
+message SubscribeRequest {
+  // The last cursor received on a previous stream. Omit on first connect.
+  optional uint64 after_cursor = 1;
+}
+
+message SubscribeResponse {
+  oneof frame {
+    Opened opened = 1;
+    Notification notification = 2;
+    Reauthenticate reauthenticate = 3;
+  }
+}
+
+// Always the first frame.
+message Opened {
+  // Resume from here if the stream drops before any durable notification
+  // arrives: the resume cursor or, for a fresh subscription, the tenant's
+  // current head.
+  uint64 position = 1;
+}
+
+message Notification {
+  string id = 1;
+  // Durable notifications only; keep the latest to resubscribe.
+  optional uint64 cursor = 2;
+  string event_type = 3;
+  google.protobuf.Timestamp created_at = 4;
+  // The publisher's JSON payload, byte for byte.
+  string payload_json = 5;
+}
+
+// The credentials expired: the stream ends. Resubscribe with fresh ones and
+// `after_cursor` to continue without gaps.
+message Reauthenticate {
+  string reason = 1;
+}

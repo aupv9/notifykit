@@ -1,0 +1,30 @@
+[package]
+name = "notifykit-auth"
+description = "JWT / OIDC verification for NotifyKit users and publishing services"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+notifykit-types.workspace = true
+
+chrono.workspace = true
+jsonwebtoken.workspace = true
+metrics.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+aws-lc-rs = "1"
+axum.workspace = true
+metrics-exporter-prometheus.workspace = true
+tokio = { workspace = true, features = ["sync", "rt-multi-thread", "macros", "net", "time"] }
+
+[lints]
+workspace = true

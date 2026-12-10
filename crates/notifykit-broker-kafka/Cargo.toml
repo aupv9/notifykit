@@ -1,0 +1,33 @@
+[package]
+name = "notifykit-broker-kafka"
+description = "Kafka broker for NotifyKit: routes events between nodes (pure Rust, rskafka)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+notifykit-core.workspace = true
+notifykit-types.workspace = true
+
+chrono.workspace = true
+futures-util.workspace = true
+metrics.workspace = true
+rskafka = { workspace = true, features = ["transport-tls"] }
+rustls.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync", "time", "rt", "macros"] }
+tracing.workspace = true
+webpki-roots.workspace = true
+
+[dev-dependencies]
+notifykit-testkit.workspace = true
+notifykit-storage-memory.workspace = true
+
+rskafka.workspace = true
+serde_json.workspace = true
+testcontainers.workspace = true
+tokio = { workspace = true, features = ["sync", "time", "rt-multi-thread", "macros", "net", "io-util"] }
+
+[lints]
+workspace = true

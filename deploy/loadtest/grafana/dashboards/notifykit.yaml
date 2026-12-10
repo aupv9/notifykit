@@ -1,0 +1,8 @@
+# The Helm chart's dashboard (deploy/helm/notifykit/dashboards), mounted at
+# /var/lib/grafana/dashboards by compose.yaml.
+apiVersion: 1
+providers:
+  - name: notifykit
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

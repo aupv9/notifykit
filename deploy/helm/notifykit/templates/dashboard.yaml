@@ -1,0 +1,23 @@
+{{- /*
+The Grafana dashboard (dashboards/notifykit.json), for Grafana's dashboard
+sidecar. One is enough for several releases: it has namespace and job
+variables.
+*/}}
+{{- if and .Values.metrics.enabled .Values.metrics.grafanaDashboard.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "notifykit.fullname" . }}-dashboard
+  labels:
+    {{- include "notifykit.labels" . | nindent 4 }}
+    {{- with .Values.metrics.grafanaDashboard.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with .Values.metrics.grafanaDashboard.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+data:
+  notifykit.json: |-
+{{ .Files.Get "dashboards/notifykit.json" | trim | indent 4 }}
+{{- end }}

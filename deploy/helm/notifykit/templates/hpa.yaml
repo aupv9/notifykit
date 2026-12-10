@@ -1,0 +1,29 @@
+{{- range $role := splitList " " (include "notifykit.roles" .) }}
+{{- $autoscaling := fromYaml (include "notifykit.roleValue" (list $ $role "autoscaling")) }}
+{{- if $autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "notifykit.workloadName" (list $ $role) }}
+  labels:
+    {{- include "notifykit.labels" $ | nindent 4 }}
+    {{- if ne $role "all" }}
+    app.kubernetes.io/component: {{ $role }}
+    {{- end }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "notifykit.workloadName" (list $ $role) }}
+  minReplicas: {{ $autoscaling.minReplicas }}
+  maxReplicas: {{ $autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $autoscaling.targetCPUUtilizationPercentage }}
+{{- end }}
+{{- end }}

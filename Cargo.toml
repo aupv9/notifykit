@@ -1,0 +1,94 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+# Internal crates
+notifykit = { path = "crates/notifykit", version = "0.1.0", default-features = false }
+notifykit-auth = { path = "crates/notifykit-auth", version = "0.1.0" }
+notifykit-axum = { path = "crates/notifykit-axum", version = "0.1.0" }
+notifykit-broker-kafka = { path = "crates/notifykit-broker-kafka", version = "0.1.0" }
+notifykit-channel-email = { path = "crates/notifykit-channel-email", version = "0.1.0" }
+notifykit-channel-push = { path = "crates/notifykit-channel-push", version = "0.1.0" }
+notifykit-channel-webhook = { path = "crates/notifykit-channel-webhook", version = "0.1.0" }
+notifykit-broker-memory = { path = "crates/notifykit-broker-memory", version = "0.1.0" }
+notifykit-broker-nats = { path = "crates/notifykit-broker-nats", version = "0.1.0" }
+notifykit-broker-redis = { path = "crates/notifykit-broker-redis", version = "0.1.0" }
+notifykit-core = { path = "crates/notifykit-core", version = "0.1.0" }
+notifykit-grpc = { path = "crates/notifykit-grpc", version = "0.1.0" }
+notifykit-storage-memory = { path = "crates/notifykit-storage-memory", version = "0.1.0" }
+notifykit-storage-postgres = { path = "crates/notifykit-storage-postgres", version = "0.1.0" }
+notifykit-testkit = { path = "crates/notifykit-testkit", version = "0.1.0" }
+notifykit-types = { path = "crates/notifykit-types", version = "0.1.0" }
+
+# External crates
+async-nats = { version = "0.53", default-features = false, features = ["ring", "nuid", "server_2_10"] }
+async-trait = "0.1.89"
+base64 = "0.22"
+bytes = "1.10"
+aws-lc-rs = "1.19"
+axum = "0.8.9"
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+chrono = { version = "0.4.42", default-features = false, features = ["std", "clock", "serde"] }
+dashmap = "6.1"
+figment = { version = "0.10.19", features = ["toml", "env"] }
+futures-core = "0.3.31"
+futures-util = "0.3.31"
+http-body-util = "0.1.3"
+jsonwebtoken = { version = "12", features = ["aws_lc_rs"] }
+lettre = { version = "0.11.26", default-features = false, features = ["aws-lc-rs", "builder", "hostname", "pool", "smtp-transport", "tokio1-rustls", "webpki-roots"] }
+metrics = "0.25.1"
+opentelemetry = "0.33"
+prost = "0.14.6"
+prost-types = "0.14.6"
+protox = "0.10"
+opentelemetry_sdk = "0.33"
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace"] }
+tracing-opentelemetry = "0.34"
+metrics-exporter-prometheus = { version = "0.19", default-features = false }
+rskafka = { version = "0.6", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws_lc_rs", "logging"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+redis = { version = "1.8", default-features = false, features = ["tokio-comp", "connection-manager"] }
+serde = { version = "1.0.228", features = ["derive", "rc"] }
+serde_json = { version = "1.0.145", features = ["raw_value"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "migrate", "macros", "json", "uuid", "chrono"] }
+testcontainers = "0.28"
+thiserror = "2.0.17"
+tokio = "1.48"
+tokio-stream = "0.1.19"
+tokio-tungstenite = "0.29"
+tokio-util = "0.7.16"
+tonic = "0.14.9"
+tonic-prost = "0.14.9"
+tonic-prost-build = "0.14.9"
+tower = "0.5.2"
+tower-http = { version = "0.7", features = ["cors", "trace"] }
+url = "2.5"
+tracing = "0.1.41"
+tracing-subscriber = { version = "0.3.20", features = ["env-filter", "fmt"] }
+webpki-roots = "1.0"
+uuid = { version = "1.18", features = ["v4", "v7", "serde"] }
+utoipa = { version = "6.0.0", features = ["chrono", "uuid", "preserve_order"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+# Production code returns errors instead of panicking; tests are exempt
+# (clippy.toml). A justified exception is an #[expect(..., reason = "...")].
+unwrap_used = "deny"
+expect_used = "deny"
+await_holding_lock = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

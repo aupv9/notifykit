@@ -1,0 +1,3 @@
+.dart_tool/
+# A library: applications resolve their own versions.
+pubspec.lock

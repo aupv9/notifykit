@@ -1,0 +1,128 @@
+{{- range $role := splitList " " (include "notifykit.roles" .) }}
+{{- $autoscaling := fromYaml (include "notifykit.roleValue" (list $ $role "autoscaling")) }}
+{{- with $ }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "notifykit.workloadName" (list . $role) }}
+  labels:
+    {{- include "notifykit.labels" . | nindent 4 }}
+    {{- if ne $role "all" }}
+    app.kubernetes.io/component: {{ $role }}
+    {{- end }}
+spec:
+  {{- if not $autoscaling.enabled }}
+  replicas: {{ include "notifykit.roleValue" (list . $role "replicaCount") }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "notifykit.roleSelectorLabels" (list . $role) | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        # Roll the pods when the plain config changes.
+        checksum/config: {{ toJson .Values.config | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "notifykit.roleSelectorLabels" (list . $role) | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      containers:
+        - name: notifykit
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            {{- if include "notifykit.servesGrpc" (list . $role) }}
+            - name: grpc
+              containerPort: {{ .Values.grpc.port }}
+              protocol: TCP
+            {{- end }}
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+              protocol: TCP
+            {{- end }}
+          env:
+            - name: NOTIFYKIT_ROLE
+              value: {{ $role | quote }}
+            - name: NOTIFYKIT_LISTEN
+              value: "0.0.0.0:8080"
+            - name: NOTIFYKIT_GRPC__ENABLED
+              value: {{ include "notifykit.servesGrpc" (list . $role) | default "false" | quote }}
+            - name: NOTIFYKIT_GRPC__LISTEN
+              value: "0.0.0.0:{{ .Values.grpc.port }}"
+            - name: NOTIFYKIT_METRICS__ENABLED
+              value: {{ .Values.metrics.enabled | quote }}
+            - name: NOTIFYKIT_METRICS__LISTEN
+              value: "0.0.0.0:{{ .Values.metrics.port }}"
+            {{- range $key, $value := .Values.config }}
+            {{- if ne (toString $value) "" }}
+            - name: NOTIFYKIT_{{ $key }}
+              value: {{ toString $value | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.existingSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ . }}
+          {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          {{- if gt (int .Values.preStopSleepSeconds) 0 }}
+          lifecycle:
+            preStop:
+              # The image has no shell; Kubernetes' own sleep action (1.30+).
+              sleep:
+                seconds: {{ .Values.preStopSleepSeconds }}
+          {{- end }}
+          resources:
+            {{- include "notifykit.roleValue" (list . $role "resources") | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
+{{- end }}

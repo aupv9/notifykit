@@ -1,0 +1,19 @@
+[package]
+name = "notifykit-testkit"
+description = "Contract tests for NotifyKit backends: prove a store or a broker keeps the promises the engine relies on"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+notifykit-core.workspace = true
+notifykit-types.workspace = true
+
+chrono.workspace = true
+futures-util.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+
+[lints]
+workspace = true

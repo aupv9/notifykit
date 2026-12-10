@@ -1,0 +1,78 @@
+[package]
+name = "notifykit"
+description = "Distributed notification engine: embeddable Rust library and standalone server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = ["memory", "axum"]
+# In-process broker and store: single node, no external infrastructure.
+memory = ["dep:notifykit-broker-memory", "dep:notifykit-storage-memory"]
+# Axum SSE stream and REST publish endpoints.
+axum = ["dep:notifykit-axum"]
+# Redis Pub/Sub broker for routing between nodes.
+redis = ["dep:notifykit-broker-redis"]
+# NATS (core pub/sub) broker for routing between nodes.
+nats = ["dep:notifykit-broker-nats"]
+# Kafka broker for routing between nodes (pure Rust, rskafka).
+kafka = ["dep:notifykit-broker-kafka"]
+# PostgreSQL store with an ordered outbox relay, shared by every node.
+postgres = ["dep:notifykit-storage-postgres"]
+# JWT / OIDC authentication for streams, inboxes and publishing.
+jwt = ["axum", "notifykit-axum/jwt"]
+# `GET /ws`: notifications over a WebSocket, with in-band token renewal.
+websocket = ["axum", "notifykit-axum/websocket"]
+# gRPC API (Tonic): Publish, and Subscribe to a user's notifications.
+grpc = ["axum", "dep:notifykit-grpc"]
+# OpenTelemetry trace context carried across nodes (see `trace`).
+otel = ["notifykit-core/otel"]
+# Webhook channel: signed HTTP callbacks to subscribed endpoints.
+webhook = ["dep:notifykit-channel-webhook"]
+# Push channel: FCM (Android, web) and APNs (Apple) to registered devices.
+push = ["dep:notifykit-channel-push"]
+# Email channel: SMTP (lettre, rustls).
+email = ["dep:notifykit-channel-email"]
+# The HTTP API as an OpenAPI 3.1 document (`axum::openapi`).
+openapi = ["axum", "notifykit-axum/openapi"]
+
+[dependencies]
+notifykit-core.workspace = true
+notifykit-types.workspace = true
+
+notifykit-axum = { workspace = true, optional = true }
+notifykit-grpc = { workspace = true, optional = true }
+notifykit-broker-memory = { workspace = true, optional = true }
+notifykit-broker-redis = { workspace = true, optional = true }
+notifykit-broker-nats = { workspace = true, optional = true }
+notifykit-broker-kafka = { workspace = true, optional = true }
+notifykit-storage-memory = { workspace = true, optional = true }
+notifykit-storage-postgres = { workspace = true, optional = true }
+notifykit-channel-webhook = { workspace = true, optional = true }
+notifykit-channel-push = { workspace = true, optional = true }
+notifykit-channel-email = { workspace = true, optional = true }
+
+[dev-dependencies]
+chrono.workspace = true
+futures-util.workspace = true
+metrics.workspace = true
+metrics-exporter-prometheus.workspace = true
+opentelemetry.workspace = true
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
+tracing.workspace = true
+tracing-opentelemetry.workspace = true
+tracing-subscriber.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync"] }
+
+[[example]]
+name = "embedded"
+required-features = ["memory"]
+
+[lints]
+workspace = true
+
+[[test]]
+name = "tracing"
+required-features = ["otel", "memory"]
