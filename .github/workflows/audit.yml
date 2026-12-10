@@ -1,0 +1,29 @@
+# Dependencies against the RustSec advisory database: when they change, and
+# every Monday, since new advisories appear without any change here.
+name: Audit
+
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.lock, "**/Cargo.toml", .github/workflows/audit.yml]
+  pull_request:
+    paths: [Cargo.lock, "**/Cargo.toml", .github/workflows/audit.yml]
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-audit
+      # Fails on vulnerabilities; "unmaintained" and similar warnings are
+      # printed but don't fail the job.
+      - run: cargo audit

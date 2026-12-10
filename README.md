@@ -5,6 +5,7 @@ Publish a notification once: NotifyKit stores it, streams it to the
 recipient's open sessions over SSE, WebSocket or gRPC, keeps it in their
 inbox, and delivers it to webhooks, email and push.
 
+[![CI](https://github.com/aupv9/notifykit/actions/workflows/ci.yml/badge.svg)](https://github.com/aupv9/notifykit/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![Rust 1.94+](https://img.shields.io/badge/rust-1.94%2B-orange.svg)](rust-toolchain.toml)
 [![Status: pre-1.0](https://img.shields.io/badge/status-pre--1.0-lightgrey.svg)](#project-status)

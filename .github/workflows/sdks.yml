@@ -1,0 +1,151 @@
+# The client SDKs against real servers (sdks/harness/run.py), when an SDK
+# or the server behind its API changes. The server is built once and shared.
+name: SDKs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "sdks/**"
+      - "apps/notifykit-server/**"
+      - "crates/notifykit-axum/**"
+      - "crates/notifykit-core/**"
+      - "crates/notifykit-types/**"
+      - "crates/notifykit-auth/**"
+      - "crates/notifykit-storage-memory/**"
+      - "crates/notifykit-broker-memory/**"
+      - "crates/notifykit-channel-webhook/**"
+      - "docs/openapi.json"
+      - "Cargo.lock"
+      - ".github/workflows/sdks.yml"
+  pull_request:
+    paths:
+      - "sdks/**"
+      - "apps/notifykit-server/**"
+      - "crates/notifykit-axum/**"
+      - "crates/notifykit-core/**"
+      - "crates/notifykit-types/**"
+      - "crates/notifykit-auth/**"
+      - "crates/notifykit-storage-memory/**"
+      - "crates/notifykit-broker-memory/**"
+      - "crates/notifykit-channel-webhook/**"
+      - "docs/openapi.json"
+      - "Cargo.lock"
+      - ".github/workflows/sdks.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  server:
+    name: build notifykit-server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build -p notifykit-server
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notifykit-server
+          path: target/debug/notifykit-server
+          retention-days: 1
+
+  sdk:
+    name: ${{ matrix.sdk }}
+    needs: server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: [typescript, go, python, java, dart]
+    defaults:
+      run:
+        working-directory: sdks/${{ matrix.sdk }}
+    env:
+      # The harness runs the shared binary instead of building it.
+      HARNESS: python3 ../harness/run.py --no-build --
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notifykit-server
+          path: target/debug
+      - run: chmod +x ../../target/debug/notifykit-server
+      # The browser tests launch Chromium as an unprivileged runner user,
+      # where Ubuntu 24.04's AppArmor rules leave no sandbox to use.
+      - name: Chromium for the in-browser tests
+        if: matrix.sdk == 'typescript' || matrix.sdk == 'dart'
+        run: |
+          printf '#!/bin/sh\nexec google-chrome --no-sandbox "$@"\n' > "$RUNNER_TEMP/chrome"
+          chmod +x "$RUNNER_TEMP/chrome"
+          echo "CHROME=$RUNNER_TEMP/chrome" >> "$GITHUB_ENV"
+
+      - if: matrix.sdk == 'typescript'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: sdks/typescript/package-lock.json
+      - if: matrix.sdk == 'typescript'
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          $HARNESS node --test --test-concurrency=4 test/conformance.test.ts
+          npm run build
+          $HARNESS node --test test/browser.test.ts
+
+      - if: matrix.sdk == 'go'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: sdks/go/go.mod
+          cache: false
+      - if: matrix.sdk == 'go'
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+          go vet ./...
+          $HARNESS go test -race ./...
+
+      - if: matrix.sdk == 'python'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - if: matrix.sdk == 'python'
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet -e '.[dev]'
+          $HARNESS .venv/bin/pytest -q
+
+      - if: matrix.sdk == 'java'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: sdks/java/pom.xml
+      - if: matrix.sdk == 'java'
+        run: $HARNESS mvn --batch-mode --no-transfer-progress test
+
+      - if: matrix.sdk == 'dart'
+        uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: stable
+      - if: matrix.sdk == 'dart'
+        run: |
+          dart pub get
+          dart analyze --fatal-infos
+          $HARNESS dart test
