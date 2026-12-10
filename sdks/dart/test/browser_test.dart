@@ -99,7 +99,17 @@ void main() {
       addTearDown(() async {
         browser.kill();
         await browser.exitCode;
-        await profile.delete(recursive: true);
+        // Chromium's helper processes can still write to the profile for a
+        // moment after the main one exits (seen on Linux): retry, and leave
+        // a temporary directory behind rather than fail the test over it.
+        for (var attempt = 0; attempt < 20; attempt++) {
+          try {
+            await profile.delete(recursive: true);
+            return;
+          } on FileSystemException {
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+          }
+        }
       });
       unawaited(browser.stdout.drain<void>());
       unawaited(browser.stderr.drain<void>());

@@ -116,10 +116,21 @@ jobs:
           done
           docker logs notifykit
           exit 1
-      - name: Scan the image for known vulnerabilities (Trivy)
+      # HIGH findings are reported; CRITICAL ones fail the build. Most come
+      # from the distroless base and are fixed when it is rebuilt, which a
+      # NotifyKit change can't speed up.
+      - name: Report known vulnerabilities (Trivy, HIGH and CRITICAL)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: notifykit/server:ci
           severity: CRITICAL,HIGH
           ignore-unfixed: true
+          exit-code: "0"
+      - name: Fail on CRITICAL vulnerabilities (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: notifykit/server:ci
+          severity: CRITICAL
+          ignore-unfixed: true
           exit-code: "1"
+          skip-setup-trivy: true

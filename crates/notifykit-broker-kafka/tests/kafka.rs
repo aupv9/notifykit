@@ -62,17 +62,29 @@ fn free_port() -> u16 {
 }
 
 impl Kafka {
-    /// `free_port` can race another test's container for the same port;
-    /// then Docker refuses to bind it, and new ports are tried.
+    /// Two startup failures are retried, with new ports:
+    /// * `free_port` racing another test's container for the same port, so
+    ///   Docker refuses to bind it;
+    /// * the native image crashing before it is ready (a segfault inside its
+    ///   startup, seen on GitHub's runners), which ends the log before the
+    ///   line we wait for.
     async fn start() -> Self {
+        let mut last = String::new();
         for _ in 0..5 {
             match Self::try_start().await {
                 Ok(kafka) => return kafka,
-                Err(err) if err.to_string().contains("address already in use") => continue,
-                Err(err) => panic!("failed to start Kafka (is Docker running?): {err}"),
+                Err(err) => {
+                    last = err.to_string();
+                    let transient = last.contains("address already in use")
+                        || last.contains("End of stream reached before finding message");
+                    assert!(
+                        transient,
+                        "failed to start Kafka (is Docker running?): {last}"
+                    );
+                }
             }
         }
-        panic!("failed to start Kafka: no free ports after 5 tries");
+        panic!("failed to start Kafka after 5 tries: {last}");
     }
 
     async fn try_start() -> Result<Self, testcontainers::TestcontainersError> {
