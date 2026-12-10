@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 notifykit = { workspace = true, features = ["memory", "axum", "redis", "nats", "kafka", "postgres", "jwt", "otel", "websocket", "grpc", "webhook", "push", "email", "openapi"] }

@@ -9,7 +9,7 @@ detecting dead connections and renewing expiring tokens.
 | SDK | Package | Live stream over | Runtime dependencies |
 |---|---|---|---|
 | [TypeScript](typescript/) | `@notifykit/client` | SSE (`fetch`) | none |
-| [Go](go/) | `github.com/notifykit/notifykit/sdks/go` | SSE | none |
+| [Go](go/) | `github.com/aupv9/notifykit/sdks/go` | SSE | none |
 | [Python](python/) | `notifykit` | SSE | `httpx` |
 | [Java](java/) | `io.notifykit:notifykit-client` | SSE | none (JDK 17) |
 | [Dart / Flutter](dart/) | `notifykit` | WebSocket | `http`, `web_socket_channel` |

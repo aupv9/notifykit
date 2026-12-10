@@ -3,7 +3,7 @@ description: >-
   NotifyKit client for Dart and Flutter: publish notifications, read a
   user's inbox, and keep a live WebSocket stream of their notifications.
 version: 0.1.0
-repository: https://github.com/notifykit/notifykit/tree/main/sdks/dart
+repository: https://github.com/aupv9/notifykit/tree/main/sdks/dart
 topics:
   - notifications
   - websocket

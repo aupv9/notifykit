@@ -7,7 +7,7 @@ import (
 	"log"
 	"os"
 
-	notifykit "github.com/notifykit/notifykit/sdks/go"
+	notifykit "github.com/aupv9/notifykit/sdks/go"
 )
 
 func ExampleClient_Publish() {

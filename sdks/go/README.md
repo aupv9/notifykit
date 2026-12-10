@@ -5,11 +5,11 @@ from a service, and stream a user's notifications live and read their inbox.
 Standard library only; Go ≥ 1.23.
 
 ```sh
-go get github.com/notifykit/notifykit/sdks/go
+go get github.com/aupv9/notifykit/sdks/go
 ```
 
 ```go
-import notifykit "github.com/notifykit/notifykit/sdks/go"
+import notifykit "github.com/aupv9/notifykit/sdks/go"
 ```
 
 ## Publish
