@@ -43,7 +43,9 @@ The first version.
   Dart/Flutter, with a shared conformance suite run against real servers.
 * **Testing.** `notifykit-testkit` contract tests for stores and brokers;
   `notifykit-bench`; a multi-node load test in containers with crashes,
-  partitions and frozen nodes (`deploy/loadtest`).
+  partitions and frozen nodes (`deploy/loadtest`); a k3d cluster with
+  NotifyKit split by role behind Ferrum Gateway through the Kubernetes
+  Gateway API (`deploy/ferrum`).
 * **Documentation.** The README, a runbook, CONTRIBUTING, SECURITY and
   this changelog.
 

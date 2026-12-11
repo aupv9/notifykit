@@ -1,0 +1,33 @@
+# NotifyKit chart values for the Ferrum test cluster: split roles, small
+# requests, and development auth (anyone may publish; throwaway cluster
+# only). Ferrum replaces the chart's ingress, see gateway.yaml.
+image:
+  repository: notifykit/server
+  tag: dev
+  pullPolicy: Never
+
+existingSecret: notifykit-secrets
+
+config:
+  BROKER: redis
+  STORE: postgres
+  AUTH__MODE: dev
+  AUTH__ALLOW_INSECURE_DEV: "true"
+  # Heartbeats well inside any proxy idle timeout.
+  SSE__KEEP_ALIVE_SECS: "10"
+
+split:
+  enabled: true
+  api:
+    replicaCount: 1
+  gateway:
+    replicaCount: 2
+  worker:
+    replicaCount: 2
+
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {memory: 512Mi}
+
+ingress:
+  enabled: false

@@ -1,0 +1,101 @@
+# Ferrum Gateway in place of ingress-nginx: one Gateway, and routes that
+# send streams to the gateway pods and everything else to the API pods,
+# as the chart's own ingress does in split mode. Needs Ferrum at 8476a82 or
+# later, which honours `timeouts.request: 0s` and gives GRPCRoutes no
+# end-to-end deadline (F-046, F-047).
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: notifykit
+  namespace: notifykit
+spec:
+  gatewayClassName: ferrum
+  listeners:
+    - name: http
+      port: 80
+      protocol: HTTP
+---
+# Ferrum proxies WebSocket upgrades only to a backend port whose
+# appProtocol says so; the chart's http port serves REST and SSE too.
+apiVersion: v1
+kind: Service
+metadata:
+  name: notifykit-gateway-ws
+  namespace: notifykit
+spec:
+  selector:
+    app.kubernetes.io/name: notifykit
+    app.kubernetes.io/instance: notifykit
+    app.kubernetes.io/component: gateway
+  ports:
+    - name: ws
+      port: 80
+      targetPort: http
+      appProtocol: kubernetes.io/ws
+---
+# Server-Sent Events: a response that lasts as long as the client stays.
+# `0s` removes the request deadline; Ferrum still closes a stream silent
+# for 5 minutes, and NotifyKit sends a heartbeat every sse.keep_alive_secs.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: notifykit-streams
+  namespace: notifykit
+spec:
+  parentRefs: [{name: notifykit, sectionName: http}]
+  rules:
+    - matches:
+        - path: {type: PathPrefix, value: /v1/stream}
+      backendRefs:
+        - {name: notifykit-gateway, port: 80}
+      timeouts:
+        request: 0s
+---
+# WebSocket: the same, with NotifyKit's pings as the heartbeat.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: notifykit-websocket
+  namespace: notifykit
+spec:
+  parentRefs: [{name: notifykit, sectionName: http}]
+  rules:
+    - matches:
+        - path: {type: PathPrefix, value: /v1/ws}
+      backendRefs:
+        - {name: notifykit-gateway-ws, port: 80}
+      timeouts:
+        request: 0s
+---
+# Everything else: publishing, inbox, devices, reports, webhooks, OpenAPI.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: notifykit-api
+  namespace: notifykit
+spec:
+  parentRefs: [{name: notifykit, sectionName: http}]
+  rules:
+    - matches:
+        - path: {type: PathPrefix, value: /}
+      backendRefs:
+        - {name: notifykit, port: 80}
+---
+# gRPC over h2c on the same listener: Publish to the API pods, the Subscribe
+# stream to the gateway pods. GRPCRoutes have no end-to-end deadline.
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
+metadata:
+  name: notifykit-grpc
+  namespace: notifykit
+spec:
+  parentRefs: [{name: notifykit, sectionName: http}]
+  rules:
+    - matches:
+        - method: {service: notifykit.v1.Notifications, method: Publish}
+      backendRefs:
+        - {name: notifykit, port: 9090}
+    - matches:
+        - method: {service: notifykit.v1.Notifications, method: Subscribe}
+      backendRefs:
+        - {name: notifykit-gateway, port: 9090}
