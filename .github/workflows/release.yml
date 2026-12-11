@@ -1,0 +1,194 @@
+# A tag v<version> publishes a release:
+#   ghcr.io/<owner>/notifykit:<version>        server image, linux/amd64 + linux/arm64
+#   oci://ghcr.io/<owner>/charts/notifykit     Helm chart
+#   a GitHub release with the CHANGELOG section and the packaged chart.
+# The tag must match the crates', the chart's and the CHANGELOG's version.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/notifykit
+
+jobs:
+  versions:
+    name: The tag matches every version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: check
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          crates=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          chart=$(sed -n 's/^version: //p' deploy/helm/notifykit/Chart.yaml)
+          app=$(sed -n 's/^appVersion: "\(.*\)"/\1/p' deploy/helm/notifykit/Chart.yaml)
+          echo "tag $version, crates $crates, chart $chart, appVersion $app"
+          status=0
+          for found in "$crates" "$chart" "$app"; do
+            [ "$found" = "$version" ] || status=1
+          done
+          if ! grep -Eq "^## \[$version\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$" CHANGELOG.md; then
+            echo "CHANGELOG.md has no dated '## [$version] - YYYY-MM-DD' section" >&2
+            status=1
+          fi
+          [ "$status" = 0 ] || { echo "versions don't match the tag" >&2; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  image:
+    name: Server image
+    needs: versions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          # 0.1.0 and 0.1; `latest` only for releases without a pre-release
+          # suffix (the default for semver tags).
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          labels: |
+            org.opencontainers.image.title=notifykit-server
+            org.opencontainers.image.description=Notification engine: SSE, WebSocket and gRPC delivery, durable inbox, multi-node routing
+      # The Dockerfile cross-compiles, so arm64 builds at native speed here.
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=release
+          cache-to: type=gha,scope=release,mode=max
+      - name: The published image starts and answers /healthz
+        env:
+          REF: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+        run: |
+          docker run -d --name notifykit -p 127.0.0.1:8080:8080 \
+            -e NOTIFYKIT_AUTH__ALLOW_INSECURE_DEV=true "$REF"
+          for _ in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8080/healthz && exit 0
+            sleep 1
+          done
+          docker logs notifykit
+          exit 1
+      - name: Both platforms are in the index
+        env:
+          REF: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+        run: |
+          platforms=$(docker buildx imagetools inspect "$REF" --format '{{json .Manifest}}' |
+            jq -r '[.manifests[].platform | select(.os != "unknown") | "\(.os)/\(.architecture)"] | sort | join(",")')
+          echo "$platforms"
+          [ "$platforms" = "linux/amd64,linux/arm64" ]
+      - name: No CRITICAL vulnerabilities (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          image-ref: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  chart:
+    name: Helm chart
+    needs: [versions, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - name: Package and push to oci://ghcr.io/${{ github.repository_owner }}/charts
+        env:
+          VERSION: ${{ needs.versions.outputs.version }}
+          OWNER: ${{ github.repository_owner }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          helm lint deploy/helm/notifykit
+          helm package deploy/helm/notifykit --destination dist
+          echo "$TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          helm push "dist/notifykit-$VERSION.tgz" "oci://ghcr.io/$OWNER/charts"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chart
+          path: dist/*.tgz
+          if-no-files-found: error
+
+  release:
+    name: GitHub release
+    needs: [versions, image, chart]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: chart
+          path: dist
+      - name: Create the release with the CHANGELOG section
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.versions.outputs.version }}
+          IMAGE_REF: ${{ env.IMAGE }}:${{ needs.versions.outputs.version }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          # The section between this version's heading and the next one.
+          awk -v version="$VERSION" '
+            $0 ~ "^## \\[" version "\\]" { inside = 1; next }
+            inside && /^## \[/ { exit }
+            inside && /^\[[^]]+\]: / { next }
+            inside { print }
+          ' CHANGELOG.md > notes.md
+          {
+            echo
+            echo "## Install"
+            echo
+            echo '```sh'
+            echo "docker pull $IMAGE_REF"
+            echo "helm install notifykit oci://ghcr.io/$OWNER/charts/notifykit --version $VERSION"
+            echo '```'
+            echo
+            echo "Image digest: \`$DIGEST\` (linux/amd64, linux/arm64)."
+          } >> notes.md
+          prerelease=()
+          case "$VERSION" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/*.tgz \
+            --verify-tag --title "NotifyKit $VERSION" --notes-file notes.md "${prerelease[@]}"

@@ -6,7 +6,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before
 1.0, a minor version may contain breaking changes; they are listed under
 **Changed**.
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-11
 
 The first version.
 
@@ -44,7 +44,9 @@ The first version.
   25 alerts with a runbook, and a Grafana dashboard.
 * **Deployment.** A distroless Docker image and a Helm chart (single or
   split by role, PodDisruptionBudget, HPA, ServiceMonitor, PrometheusRule,
-  dashboard).
+  dashboard). A version tag publishes the image for linux/amd64 and
+  linux/arm64 to `ghcr.io/aupv9/notifykit`, the chart to
+  `oci://ghcr.io/aupv9/charts/notifykit`, and a GitHub release.
 * **SDKs.** TypeScript, Go, Python (sync and asyncio), Java and
   Dart/Flutter, with a shared conformance suite run against real servers.
 * **Testing.** `notifykit-testkit` contract tests for stores and brokers;
@@ -93,4 +95,4 @@ The first version.
   refused with `400 invalid_last_event_id` instead of silently skipping
   notifications.
 
-[0.1.0]: https://github.com/aupv9/notifykit/commits/main
+[0.1.0]: https://github.com/aupv9/notifykit/releases/tag/v0.1.0

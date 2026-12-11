@@ -84,6 +84,18 @@ curl -s http://127.0.0.1:8080/v1/notifications -H 'content-type: application/jso
 The stream prints `event: ORDER_COMPLETED` with the payload and an `id`; a
 client that reconnects with `Last-Event-ID: <id>` resumes from there.
 
+Each release publishes the server image (linux/amd64, linux/arm64) and the
+Helm chart to GitHub's registry:
+
+```sh
+docker pull ghcr.io/aupv9/notifykit:0.1.0
+helm install notifykit oci://ghcr.io/aupv9/charts/notifykit --version 0.1.0 \
+  --namespace notifykit --create-namespace -f my-values.yaml
+```
+
+The chart expects PostgreSQL and Redis (or NATS, or Kafka); see its
+[values](deploy/helm/notifykit/values.yaml).
+
 From an application, use an SDK:
 
 ```ts
@@ -137,8 +149,9 @@ change. What has been verified, and what not yet:
   fakes of FCM and APNs only; run `notifykit-server check-push` with your
   credentials. Per-tenant limits are enforced by each node on its own, not
   across the cluster.
-* **Not published:** the crates and the SDK packages are not on crates.io,
-  npm, PyPI, Maven Central or pub.dev yet; build them from this repository.
+* **Published:** the server image and the Helm chart, on GitHub's
+  registry. The crates and the SDK packages are not on crates.io, npm,
+  PyPI, Maven Central or pub.dev yet; build them from this repository.
 
 [CHANGELOG.md](CHANGELOG.md) lists what each version contains.
 

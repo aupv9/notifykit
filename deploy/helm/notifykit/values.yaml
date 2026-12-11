@@ -28,12 +28,18 @@ split:
     resources: {}
     autoscaling: {}
 
+# Published by the release workflow for linux/amd64 and linux/arm64. While
+# the package is private, pods need a pull secret for ghcr.io (a token with
+# read:packages), listed in imagePullSecrets.
 image:
-  repository: notifykit/server
+  repository: ghcr.io/aupv9/notifykit
   # Defaults to the chart's appVersion.
   tag: ""
   pullPolicy: IfNotPresent
 
+# e.g. [{name: ghcr-pull}], made with
+# kubectl create secret docker-registry ghcr-pull --docker-server=ghcr.io \
+#   --docker-username=<user> --docker-password=<token with read:packages>
 imagePullSecrets: []
 
 # Plain settings, passed as NOTIFYKIT_<KEY> environment variables; nested
