@@ -68,6 +68,10 @@ The first version.
   behind a database connection that went silent. A write batch now gives up
   after twice `statement_timeout` plus a second, and pool sessions end
   transactions left idle (`idle_in_transaction_session_timeout`).
+* A node stopped accepting connections at about 1,000: containers start
+  with a soft limit of 1,024 open files, and every client connection holds
+  a socket. `notifykit-server` and `notifykit-bench` now raise the soft
+  limit to the hard one at startup and log it.
 * A resume cursor ahead of the store (after a restore from a backup) is
   refused with `400 invalid_last_event_id` instead of silently skipping
   notifications.

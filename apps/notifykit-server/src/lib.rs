@@ -114,6 +114,7 @@ async fn command(backends: Backends) -> Result<(), BoxError> {
     let config: Config = figment.extract().map_err(Box::new)?;
     backends.resolve(&config)?;
     let tracer_provider = init_tracing(&config.tracing)?;
+    raise_open_file_limit();
 
     // Installed before the engine exists, so no early measurement is lost.
     let metrics = if config.metrics.enabled {
@@ -138,6 +139,18 @@ async fn command(backends: Backends) -> Result<(), BoxError> {
     }
     info!("stopped");
     Ok(())
+}
+
+/// Containers usually start with a soft limit of 1,024 open files, far below
+/// their hard limit, and every client connection holds a socket: left
+/// there, a node stops accepting connections at about a thousand. The soft
+/// limit goes up to the hard one, as Go's runtime and most proxies do.
+fn raise_open_file_limit() {
+    #[cfg(unix)]
+    match rlimit::increase_nofile_limit(u64::MAX) {
+        Ok(limit) => info!(limit, "open file limit"),
+        Err(err) => warn!(%err, "could not raise the open file limit"),
+    }
 }
 
 /// A running server: the engine and its HTTP (and gRPC) listeners.
@@ -635,5 +648,18 @@ mod tests {
             text.starts_with(&format!("cannot listen on {addr} (grpc.listen): ")),
             "{text}"
         );
+    }
+
+    /// A container's soft limit (1,024) is raised to the hard limit.
+    #[cfg(unix)]
+    #[test]
+    fn the_open_file_limit_is_raised() {
+        use rlimit::Resource;
+        let (_, hard) = Resource::NOFILE.get().unwrap();
+        let low = 256.min(hard);
+        Resource::NOFILE.set(low, hard).unwrap();
+        raise_open_file_limit();
+        let (soft, _) = Resource::NOFILE.get().unwrap();
+        assert!(soft > low || low == hard, "soft limit stayed at {soft}");
     }
 }

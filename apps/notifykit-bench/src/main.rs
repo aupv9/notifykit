@@ -126,6 +126,16 @@ async fn wait_ready(
 }
 
 async fn load(args: Args) -> ExitCode {
+    // Every stream and in-flight publish holds a socket. Containers start
+    // with a soft limit of 1,024 open files: raise it to the hard limit, and
+    // say so when even that is short.
+    #[cfg(unix)]
+    if let Ok(limit) = rlimit::increase_nofile_limit(u64::MAX) {
+        let needed = args.connections as u64 + 600;
+        if limit < needed {
+            eprintln!("warning: {limit} open files allowed, about {needed} needed");
+        }
+    }
     // Streams: no overall timeout. Publishes: one per attempt.
     let stream_client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(5))
