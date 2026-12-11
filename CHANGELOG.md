@@ -63,7 +63,7 @@ The first version.
 * `Channel::destinations` is async and returns a `Result`.
 * `notifykit_server::run` returns `Result<(), RunError>`.
 * `SendError::RateLimited` and `ConnectError::TooManyConnections` are new
-  variants.
+  variants; `OutboxLease` has a `keep_alive` method (by default a no-op).
 
 ### Fixed
 
@@ -82,6 +82,13 @@ The first version.
   with a soft limit of 1,024 open files, and every client connection holds
   a socket. `notifykit-server` and `notifykit-bench` now raise the soft
   limit to the hard one at startup and log it.
+* A frozen relay leader (a stopped process, a paused VM) kept the lease
+  for as long as it was frozen, because its kernel still answered for the
+  lock connection: durable events stopped going live meanwhile. PostgreSQL
+  now ends the leader's session once it has been silent for
+  `postgres.relay_idle_timeout_ms` (10 s; `idle_session_timeout`,
+  PostgreSQL 14+), and another node takes over. A leader waiting on a
+  failing broker keeps its lease alive.
 * A resume cursor ahead of the store (after a restore from a backup) is
   refused with `400 invalid_last_event_id` instead of silently skipping
   notifications.

@@ -1992,6 +1992,77 @@ async fn a_write_gives_up_when_postgres_goes_silent() {
     assert_eq!(n(&created(after)), 3);
 }
 
+/// A frozen leader (a stopped process, a paused VM) keeps its sockets
+/// open and its kernel answers keepalives, so nothing on the network
+/// releases its lock; the frozen proxy below looks the same to PostgreSQL.
+/// `relay_idle_timeout` ends the silent session, another node takes over,
+/// and the old leader learns it lost the lease on its next call.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_frozen_relay_leader_loses_the_lease() {
+    let postgres = Postgres::start().await;
+    let proxy = FreezingProxy::start(&postgres).await;
+    let config = PostgresConfig {
+        relay_idle_timeout: Duration::from_secs(2),
+        ..postgres.config()
+    };
+    let frozen = postgres
+        .store_with(PostgresConfig {
+            url: proxy.url.clone(),
+            ..config.clone()
+        })
+        .await
+        .outbox()
+        .unwrap();
+    let standby = postgres.store_with(config).await.outbox().unwrap();
+
+    let mut lease = timeout(WAIT, frozen.acquire()).await.unwrap().unwrap();
+    lease.next_batch().await.unwrap();
+    proxy.freeze(true);
+    let started = Instant::now();
+    timeout(Duration::from_secs(8), standby.acquire())
+        .await
+        .expect("the standby takes over once the frozen leader's session ends")
+        .unwrap();
+    assert!(
+        started.elapsed() >= Duration::from_secs(1),
+        "not before the idle timeout: {:?}",
+        started.elapsed()
+    );
+
+    proxy.freeze(false);
+    let thawed = timeout(WAIT, lease.next_batch()).await.unwrap();
+    assert!(
+        thawed.is_err(),
+        "the thawed leader must find its lease gone"
+    );
+}
+
+/// A leader waiting on a failing broker reads nothing from the outbox for a
+/// while; keeping the lease alive holds it past the idle timeout.
+#[tokio::test]
+async fn a_waiting_relay_leader_keeps_the_lease_alive() {
+    let postgres = Postgres::start().await;
+    let config = PostgresConfig {
+        relay_idle_timeout: Duration::from_secs(2),
+        ..postgres.config()
+    };
+    let leader = postgres.store_with(config.clone()).await.outbox().unwrap();
+    let standby = postgres.store_with(config).await.outbox().unwrap();
+
+    let mut lease = timeout(WAIT, leader.acquire()).await.unwrap().unwrap();
+    for _ in 0..8 {
+        sleep(Duration::from_millis(500)).await;
+        lease.keep_alive().await.unwrap();
+    }
+    assert!(
+        timeout(Duration::from_millis(500), standby.acquire())
+            .await
+            .is_err(),
+        "the standby must wait: the leader is alive"
+    );
+    lease.next_batch().await.unwrap();
+}
+
 /// A session left idle inside a transaction holds what it locked. Had a
 /// node lost the network there, every node would wait on the tenant until
 /// PostgreSQL noticed the dead client (hours, by default); the pool's

@@ -70,6 +70,14 @@ pub struct PostgresConfig {
     pub relay_poll_interval: Duration,
     /// How often a standby node tries to take over the relay.
     pub relay_retry_interval: Duration,
+    /// PostgreSQL ends the relay leader's session, and with it the lease,
+    /// once the leader has sent nothing for this long
+    /// (`idle_session_timeout`, PostgreSQL 14+). A frozen process (stopped,
+    /// a paused VM, a stalled host) keeps its sockets open and its kernel
+    /// answers keepalives, so without it the lease stays with a leader that
+    /// relays nothing until it resumes. At least twice
+    /// `relay_poll_interval` plus a second; zero turns it off.
+    pub relay_idle_timeout: Duration,
     /// Per relay batch: how many tenants, and how many events of each.
     pub relay_batch_tenants: u32,
     pub relay_batch_events: u32,
@@ -92,6 +100,7 @@ impl Default for PostgresConfig {
             migrate: true,
             relay_poll_interval: Duration::from_secs(1),
             relay_retry_interval: Duration::from_secs(2),
+            relay_idle_timeout: Duration::from_secs(10),
             relay_batch_tenants: 64,
             relay_batch_events: 256,
             max_write_batch: 500,
@@ -127,6 +136,9 @@ pub(crate) struct Inner {
     /// Advisory lock key that elects the relay, one per schema.
     lock_key: i64,
     tenant_queues: TenantQueues,
+    /// Set once the server turned down `idle_session_timeout` (before 14),
+    /// so standby nodes polling for the lease warn only once.
+    idle_timeout_unsupported: std::sync::atomic::AtomicBool,
 }
 
 impl PostgresStore {
@@ -161,6 +173,7 @@ impl PostgresStore {
                 channel: format!("{}_relay", config.schema),
                 lock_key: lock_key(&config.schema),
                 tenant_queues: TenantQueues::new(config.max_queued_writes),
+                idle_timeout_unsupported: std::sync::atomic::AtomicBool::new(false),
                 config,
             }),
         };

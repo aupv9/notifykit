@@ -136,8 +136,7 @@ change. What has been verified, and what not yet:
 * **Not yet:** a production deployment. Push is verified against faithful
   fakes of FCM and APNs only; run `notifykit-server check-push` with your
   credentials. Per-tenant limits are enforced by each node on its own, not
-  across the cluster. A frozen relay leader keeps its lease while frozen
-  ([details](deploy/loadtest/README.md#results)).
+  across the cluster.
 * **Not published:** the crates and the SDK packages are not on crates.io,
   npm, PyPI, Maven Central or pub.dev yet; build them from this repository.
 

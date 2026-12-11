@@ -297,14 +297,15 @@ after an outage drains by itself.
 
 **Means:** the relay has been failing for 10 minutes at a `stage`:
 `acquire` (taking the lease), `read` (reading the outbox), `publish`
-(sending to the broker), `commit` (recording its progress).
+(sending to the broker), `commit` (recording its progress), `keep_alive`
+(holding the lease while the broker fails: another node took it).
 
 **Impact:** it retries; until it succeeds, live durable delivery stalls.
 Retried batches are re-published, and connections drop what they already
 have by cursor.
 
-**Check:** the worker logs. `acquire`, `read`, `commit`: PostgreSQL;
-`publish`: the broker.
+**Check:** the worker logs. `acquire`, `read`, `commit`, `keep_alive`:
+PostgreSQL; `publish`: the broker.
 
 **Fix:** restore the dependency.
 

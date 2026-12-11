@@ -132,19 +132,29 @@ pub(crate) async fn run(
                 crate::trace::link(&span, traceparent);
             }
             let mut publish_backoff = BACKOFF_MIN;
-            loop {
+            let published = loop {
                 match tracing::Instrument::instrument(broker.publish_batch(&batch), span.clone())
                     .await
                 {
-                    Ok(()) => break,
+                    Ok(()) => break true,
                     Err(err) => {
                         warn!(%err, retry_in = ?publish_backoff, "relay could not publish; retrying the batch");
                         relay_error("publish");
                         if !pause(&shutdown, &mut publish_backoff).await {
                             return;
                         }
+                        // Waiting on the broker isn't being frozen: keep the
+                        // lease, or stop if another node took it meanwhile.
+                        if let Err(err) = lease.keep_alive().await {
+                            warn!(%err, "relay lease lost while the broker was failing");
+                            relay_error("keep_alive");
+                            break false;
+                        }
                     }
                 }
+            };
+            if !published {
+                break;
             }
 
             metrics::counter!(m::RELAY_PUBLISHED_TOTAL).increment(batch.len() as u64);
@@ -177,5 +187,146 @@ async fn pause(shutdown: &CancellationToken, backoff: &mut Duration) -> bool {
     tokio::select! {
         () = shutdown.cancelled() => false,
         () = tokio::time::sleep(delay) => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex, atomic::AtomicU8};
+
+    use chrono::Utc;
+    use notifykit_types::{EventType, NotificationEvent, NotificationId, Target, TenantId};
+    use serde_json::value::RawValue;
+
+    use super::*;
+    use crate::{
+        BrokerError, EventStream, OutboxLease, RoutingKey, RoutingPattern, StorageError,
+        async_trait,
+    };
+
+    /// What the relay did to the lease, in order.
+    type Log = Arc<Mutex<Vec<&'static str>>>;
+
+    struct OneBatch {
+        log: Log,
+        /// `keep_alive` fails from this call on (the lease was taken over).
+        lost_after: usize,
+    }
+
+    #[async_trait]
+    impl Outbox for OneBatch {
+        async fn acquire(&self) -> Result<Box<dyn OutboxLease>, StorageError> {
+            Ok(Box::new(Lease {
+                log: Arc::clone(&self.log),
+                lost_after: self.lost_after,
+                kept: 0,
+                served: false,
+            }))
+        }
+    }
+
+    struct Lease {
+        log: Log,
+        lost_after: usize,
+        kept: usize,
+        served: bool,
+    }
+
+    #[async_trait]
+    impl OutboxLease for Lease {
+        async fn next_batch(&mut self) -> Result<Vec<Arc<NotificationEvent>>, StorageError> {
+            if std::mem::replace(&mut self.served, true) {
+                std::future::pending::<()>().await;
+            }
+            Ok(vec![Arc::new(NotificationEvent::new(
+                NotificationId::new(),
+                TenantId::new("t"),
+                Target::user("alice"),
+                EventType::new("TEST"),
+                Utc::now(),
+                RawValue::NULL.to_owned(),
+            ))])
+        }
+
+        async fn commit(&mut self, _: &[Arc<NotificationEvent>]) -> Result<(), StorageError> {
+            self.log.lock().unwrap().push("commit");
+            Ok(())
+        }
+
+        async fn keep_alive(&mut self) -> Result<(), StorageError> {
+            self.kept += 1;
+            if self.kept > self.lost_after {
+                self.log.lock().unwrap().push("lost");
+                return Err(StorageError::Backend("taken over".into()));
+            }
+            self.log.lock().unwrap().push("keep_alive");
+            Ok(())
+        }
+    }
+
+    /// Fails the first `failures` publishes.
+    struct Flaky {
+        failures: Mutex<usize>,
+    }
+
+    #[async_trait]
+    impl EventBroker for Flaky {
+        async fn publish(
+            &self,
+            _: &RoutingKey,
+            _: Arc<NotificationEvent>,
+        ) -> Result<(), BrokerError> {
+            let mut failures = self.failures.lock().unwrap();
+            if *failures == 0 {
+                return Ok(());
+            }
+            *failures -= 1;
+            Err(BrokerError::Closed)
+        }
+
+        async fn subscribe(&self, _: &RoutingPattern) -> Result<EventStream, BrokerError> {
+            Err(BrokerError::Closed)
+        }
+    }
+
+    async fn relay(failures: usize, lost_after: usize) -> Vec<&'static str> {
+        let log = Log::default();
+        let outbox = Arc::new(OneBatch {
+            log: Arc::clone(&log),
+            lost_after,
+        });
+        let broker = Arc::new(Flaky {
+            failures: Mutex::new(failures),
+        });
+        let shutdown = CancellationToken::new();
+        let task = tokio::spawn(run(
+            outbox,
+            broker,
+            Arc::new(AtomicU8::new(0)),
+            shutdown.clone(),
+        ));
+        // Paused time: the backoffs (0.1 + 0.2 + 0.4 s) pass at once.
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        shutdown.cancel();
+        task.await.unwrap();
+        let log = log.lock().unwrap();
+        log.clone()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_lease_is_kept_alive_while_the_broker_fails() {
+        assert_eq!(
+            relay(3, usize::MAX).await,
+            ["keep_alive", "keep_alive", "keep_alive", "commit"]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lease_lost_while_the_broker_fails_ends_the_attempt() {
+        // Lost at the second retry: no commit from this lease; the relay
+        // goes back to acquiring and the next lease starts over.
+        let log = relay(2, 1).await;
+        assert_eq!(&log[..2], ["keep_alive", "lost"]);
+        assert!(log[2..].contains(&"commit"), "{log:?}");
     }
 }

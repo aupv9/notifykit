@@ -93,18 +93,19 @@ Kafka 66 ms / 869 ms, `TOPOLOGY=split` on Redis 39 ms / 364 ms.
   25 s, until PostgreSQL drops the vanished leader's session and its lock;
   streams on the cut-off node reconnect after their idle timeout (15 s) and
   replay. Nothing is lost.
-* **Leader frozen** (`freeze`, PASS, p99 19.6 s): it keeps the lease for
-  as long as it is frozen, because its kernel still answers for the lock
-  connection, so durable events stop going live for those 20 s. This is a
-  known limit: the lease follows the connection, not the relay's progress.
-  An `idle_session_timeout` on the lock connection (PostgreSQL 14+) would
-  bound it.
+* **Leader frozen** (`freeze`, PASS, p99 13.1 s, max 13.4 s): PostgreSQL
+  ends the frozen leader's silent session after `relay_idle_timeout`
+  (10 s), another node takes the lease, and durable events go live again
+  about 12 s after the freeze, however long it lasts. Streams on the frozen
+  node reconnect elsewhere after their idle timeout and replay (667
+  reconnects). Nothing lost, nothing twice. Before the fix the lease
+  stayed with the frozen node for all 20 s (p99 19.6 s).
 * While a node is down, one publish every 2 s probes it, and its event
   shows up as a max of about 0.55 s (the failed attempt plus the retry).
 
 ## What it found
 
-Three defects, all fixed, each with a regression test:
+Four defects, all fixed, each with a regression test:
 
 1. **About 1 MB per connection.** `axum::serve` gives every connection its
    own copy of the router's handlers, and the `/v1/openapi.json` handler
@@ -128,6 +129,16 @@ Three defects, all fixed, each with a regression test:
    every node needs, for hours (`notifykit-storage-postgres` tests
    `a_write_gives_up_when_postgres_goes_silent`,
    `an_abandoned_transaction_frees_the_tenant`).
+4. **A frozen leader kept the relay lease.** Paused with `docker pause`,
+   the leader's kernel still answered for its lock connection, so neither
+   keepalives nor `tcp_user_timeout` fired and durable events stopped going
+   live for as long as it stayed frozen. The lock connection now sets
+   `idle_session_timeout` (PostgreSQL 14+): a leader silent for
+   `relay_idle_timeout` loses its session and the lock, and a live leader
+   waiting on a failing broker keeps the lease alive
+   (`notifykit-storage-postgres` tests
+   `a_frozen_relay_leader_loses_the_lease`,
+   `a_waiting_relay_leader_keeps_the_lease_alive`).
 
 ## By hand
 

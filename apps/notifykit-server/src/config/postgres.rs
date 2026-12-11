@@ -16,6 +16,10 @@ pub struct PostgresSection {
     pub statement_timeout_ms: u64,
     pub migrate: bool,
     pub relay_poll_interval_ms: u64,
+    /// The relay leader's session ends, freeing the lease for another node,
+    /// once it has been silent this long (PostgreSQL 14+): a frozen leader
+    /// can't hold the lease. `0` turns it off.
+    pub relay_idle_timeout_ms: u64,
     /// Group commit: most durable writes of one tenant per statement.
     pub max_write_batch: usize,
     /// Per tenant: durable writes that may queue; more are refused at once.
@@ -32,6 +36,7 @@ impl Default for PostgresSection {
             statement_timeout_ms: millis(defaults.statement_timeout),
             migrate: defaults.migrate,
             relay_poll_interval_ms: millis(defaults.relay_poll_interval),
+            relay_idle_timeout_ms: millis(defaults.relay_idle_timeout),
             max_write_batch: defaults.max_write_batch,
             max_queued_writes: defaults.max_queued_writes,
         }
@@ -47,6 +52,7 @@ impl PostgresSection {
             statement_timeout: Duration::from_millis(self.statement_timeout_ms.max(1)),
             migrate: self.migrate,
             relay_poll_interval: Duration::from_millis(self.relay_poll_interval_ms.max(10)),
+            relay_idle_timeout: Duration::from_millis(self.relay_idle_timeout_ms),
             max_write_batch: self.max_write_batch.max(1),
             max_queued_writes: self.max_queued_writes.max(1),
             ..PostgresConfig::default()
@@ -64,6 +70,7 @@ impl fmt::Debug for PostgresSection {
             .field("statement_timeout_ms", &self.statement_timeout_ms)
             .field("migrate", &self.migrate)
             .field("relay_poll_interval_ms", &self.relay_poll_interval_ms)
+            .field("relay_idle_timeout_ms", &self.relay_idle_timeout_ms)
             .field("max_write_batch", &self.max_write_batch)
             .field("max_queued_writes", &self.max_queued_writes)
             .finish()

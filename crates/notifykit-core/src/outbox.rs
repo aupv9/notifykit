@@ -35,4 +35,13 @@ pub trait OutboxLease: Send {
 
     /// Records that `batch` (the last result of `next_batch`) was published.
     async fn commit(&mut self, batch: &[Arc<NotificationEvent>]) -> Result<(), StorageError>;
+
+    /// Tells the store this node still leads while it waits on something
+    /// else (the relay calls it between retries while the broker fails), or
+    /// finds out it no longer does. A store that ends a silent leader's
+    /// lease, so a frozen process can't hold it, needs this to keep a live
+    /// but waiting one. The default does nothing.
+    async fn keep_alive(&mut self) -> Result<(), StorageError> {
+        Ok(())
+    }
 }
