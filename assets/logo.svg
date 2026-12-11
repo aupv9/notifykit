@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="NotifyKit">
+  <defs>
+    <linearGradient id="nk-bg" x1="0" y1="0" x2="256" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6D5EF7"/>
+      <stop offset="1" stop-color="#3A2BC4"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#nk-bg)"/>
+  <g fill="#FFFFFF">
+    <circle cx="128" cy="56" r="11"/>
+    <path d="M128 62C98 62 80 86 80 116C80 140 78 156 66 168C61 173 64 180 71 180H185C192 180 195 173 190 168C178 156 176 140 176 116C176 86 158 62 128 62Z"/>
+    <path d="M108 190h40a20 20 0 0 1-40 0z"/>
+  </g>
+  <g fill="none" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round" opacity="0.6">
+    <path d="M50 112a84 84 0 0 0 0 56"/>
+    <path d="M206 112a84 84 0 0 1 0 56"/>
+  </g>
+  <circle cx="184" cy="76" r="26" fill="#FF8A3D" stroke="url(#nk-bg)" stroke-width="10"/>
+</svg>

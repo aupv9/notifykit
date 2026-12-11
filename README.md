@@ -1,4 +1,9 @@
-# NotifyKit
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-wordmark-dark.svg">
+    <img src="assets/logo-wordmark.svg" alt="NotifyKit" width="320">
+  </picture>
+</h1>
 
 **Real-time notifications for multi-tenant applications, written in Rust.**
 Publish a notification once: NotifyKit stores it, streams it to the
