@@ -28,7 +28,8 @@ the engine in an Axum application.
   events between nodes. One binary runs every role, or `api`, `gateway`
   and `worker` separately.
 * **Secure by default.** JWT and OIDC (discovery, JWKS rotation), tenant
-  isolation, scoped publishing tokens, CORS and WebSocket origin checks.
+  isolation, scoped publishing tokens, CORS and WebSocket origin checks, and
+  per-tenant limits on publishing rate and live connections.
 * **Operable.** Prometheus metrics, 25 alerts with a runbook, a Grafana
   dashboard, OpenTelemetry traces across nodes, a Helm chart, and a
   multi-node load test that crashes and partitions nodes on purpose.
@@ -134,9 +135,9 @@ change. What has been verified, and what not yet:
   with crashes, graceful stops, network partitions and frozen nodes.
 * **Not yet:** a production deployment. Push is verified against faithful
   fakes of FCM and APNs only; run `notifykit-server check-push` with your
-  credentials. There is no built-in rate limiting or per-tenant quota
-  yet: limit traffic at your ingress. A frozen relay leader keeps its lease
-  while frozen ([details](deploy/loadtest/README.md#results)).
+  credentials. Per-tenant limits are enforced by each node on its own, not
+  across the cluster. A frozen relay leader keeps its lease while frozen
+  ([details](deploy/loadtest/README.md#results)).
 * **Not published:** the crates and the SDK packages are not on crates.io,
   npm, PyPI, Maven Central or pub.dev yet; build them from this repository.
 

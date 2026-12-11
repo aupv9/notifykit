@@ -282,6 +282,75 @@ mod tests {
         });
     }
 
+    /// Tenant limits from the environment, as the Helm chart sets them, and
+    /// from the TOML file.
+    #[test]
+    #[expect(
+        clippy::result_large_err,
+        reason = "the closure's type is figment::Jail's"
+    )]
+    fn tenant_limits_load_from_env_and_file() {
+        use notifykit::{TenantLimits, TenantOverride};
+
+        figment::Jail::expect_with(|jail| {
+            assert_eq!(
+                Config::load().map_err(|e| e.to_string())?.engine.limits,
+                TenantLimits::default(),
+                "no limits unless configured"
+            );
+
+            jail.set_env("NOTIFYKIT_ENGINE__LIMITS__PUBLISH_PER_SEC", "100");
+            jail.set_env("NOTIFYKIT_ENGINE__LIMITS__CONNECTIONS", "2000");
+            // As deploy/helm/notifykit renders limits.overrides.
+            jail.set_env(
+                "NOTIFYKIT_ENGINE__LIMITS__OVERRIDES",
+                r#"[{tenant="Acme-Corp", publish_per_sec=5000, connections=0}, {tenant="internal", publish_burst=10000}]"#,
+            );
+            let limits = Config::load().map_err(|e| e.to_string())?.engine.limits;
+            assert_eq!(
+                limits,
+                TenantLimits {
+                    publish_per_sec: 100,
+                    publish_burst: 0,
+                    connections: 2000,
+                    overrides: vec![
+                        TenantOverride {
+                            tenant: "Acme-Corp".into(),
+                            publish_per_sec: Some(5000),
+                            publish_burst: None,
+                            connections: Some(0),
+                        },
+                        TenantOverride {
+                            tenant: "internal".into(),
+                            publish_per_sec: None,
+                            publish_burst: Some(10_000),
+                            connections: None,
+                        },
+                    ],
+                }
+            );
+
+            jail.clear_env();
+            jail.create_file(
+                "notifykit.toml",
+                r#"
+                [engine.limits]
+                publish_per_sec = 50
+                publish_burst = 200
+
+                [[engine.limits.overrides]]
+                tenant = "internal"
+                publish_per_sec = 0
+                "#,
+            )?;
+            let limits = Config::load().map_err(|e| e.to_string())?.engine.limits;
+            assert_eq!((limits.publish_per_sec, limits.publish_burst), (50, 200));
+            assert_eq!(limits.overrides[0].tenant.as_str(), "internal");
+            assert_eq!(limits.overrides[0].publish_per_sec, Some(0));
+            Ok(())
+        });
+    }
+
     #[test]
     fn redacts_url_credentials() {
         assert_eq!(

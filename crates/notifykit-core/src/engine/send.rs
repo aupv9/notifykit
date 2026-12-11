@@ -57,6 +57,7 @@ impl NotifyKit {
             }
             Err(err) => {
                 let reason = match err {
+                    SendError::RateLimited { .. } => "rate_limited",
                     SendError::Invalid(_) => "invalid",
                     SendError::PayloadTooLarge { .. } => "payload_too_large",
                     SendError::Storage(_) => "storage",
@@ -82,6 +83,10 @@ impl NotifyKit {
             return Err(SendError::ShutDown);
         }
         let (event, delivery_mode, idempotency_key) = self.prepare(notification)?.into_parts();
+        self.inner
+            .limiter
+            .try_send(event.tenant())
+            .map_err(|retry_after| SendError::RateLimited { retry_after })?;
 
         match delivery_mode {
             DeliveryMode::Ephemeral => {

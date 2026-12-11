@@ -72,6 +72,24 @@ spec:
               value: {{ .Values.metrics.enabled | quote }}
             - name: NOTIFYKIT_METRICS__LISTEN
               value: "0.0.0.0:{{ .Values.metrics.port }}"
+            {{- with .Values.limits }}
+            {{- if .publishPerSecond }}
+            - name: NOTIFYKIT_ENGINE__LIMITS__PUBLISH_PER_SEC
+              value: {{ int64 .publishPerSecond | toString | quote }}
+            {{- end }}
+            {{- if .publishBurst }}
+            - name: NOTIFYKIT_ENGINE__LIMITS__PUBLISH_BURST
+              value: {{ int64 .publishBurst | toString | quote }}
+            {{- end }}
+            {{- if .connectionsPerTenant }}
+            - name: NOTIFYKIT_ENGINE__LIMITS__CONNECTIONS
+              value: {{ int64 .connectionsPerTenant | toString | quote }}
+            {{- end }}
+            {{- with .overrides }}
+            - name: NOTIFYKIT_ENGINE__LIMITS__OVERRIDES
+              value: {{ include "notifykit.limitOverrides" . | quote }}
+            {{- end }}
+            {{- end }}
             {{- range $key, $value := .Values.config }}
             {{- if ne (toString $value) "" }}
             - name: NOTIFYKIT_{{ $key }}

@@ -585,6 +585,26 @@
               }
             }
           },
+          "429": {
+            "description": "The tenant sends faster than its limit allows (`rate_limited`); retry after the `Retry-After` header's seconds",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds until the notification fits the tenant's limit."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Temporarily unable to accept (`unavailable`, `shutting_down`)",
             "content": {
@@ -765,6 +785,26 @@
           },
           "401": {
             "description": "No or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The tenant holds as many live connections on this node as its limit allows (`too_many_connections`); reconnect after `Retry-After`",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before reconnecting."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1451,6 +1491,26 @@
           },
           "403": {
             "description": "A browser from an origin that isn't allowed (`forbidden_origin`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The tenant holds as many live connections on this node as its limit allows (`too_many_connections`); reconnect after `Retry-After`",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before reconnecting."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {

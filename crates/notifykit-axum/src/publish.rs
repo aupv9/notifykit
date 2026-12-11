@@ -11,7 +11,10 @@ use notifykit_core::{NotifyKit, SendError};
 use notifykit_types::Notification;
 use tracing::error;
 
-use crate::{PublishAuthorizer, error::json_error};
+use crate::{
+    PublishAuthorizer,
+    error::{json_error, too_many},
+};
 
 #[derive(Clone)]
 struct PublishState {
@@ -64,6 +67,7 @@ async fn publish(State(state): State<PublishState>, request: Request) -> Respons
 
 fn send_error(err: SendError) -> Response {
     match err {
+        SendError::RateLimited { retry_after } => too_many("rate_limited", err, retry_after),
         SendError::Invalid(err) => json_error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "invalid_notification",

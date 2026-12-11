@@ -13,7 +13,7 @@ use notifykit_axum::{
     AuthError, Authenticator, Identity, InsecureDevAuthenticator, PublishAuthorizer,
 };
 use notifykit_broker_memory::MemoryBroker;
-use notifykit_core::{NotifyKit, async_trait};
+use notifykit_core::{EngineConfig, NotifyKit, TenantLimits, async_trait};
 use notifykit_grpc::proto::{
     Broadcast, DeliveryMode, PublishRequest, SubscribeRequest, SubscribeResponse, Target,
     notifications_client::NotificationsClient, subscribe_response::Frame, target::Kind,
@@ -269,6 +269,52 @@ async fn errors_map_to_grpc_codes() {
         .await
         .unwrap_err();
     assert_eq!(bad_user.code(), Code::InvalidArgument);
+}
+
+/// Over its limits a tenant gets RESOURCE_EXHAUSTED; a refused publish
+/// says when to retry in `retry-after` (seconds), like HTTP.
+#[tokio::test]
+async fn tenant_limits_answer_resource_exhausted() {
+    let notify = NotifyKit::builder()
+        .broker(MemoryBroker::new(1024))
+        .storage(MemoryStore::new(10_000))
+        .config(EngineConfig {
+            limits: TenantLimits {
+                publish_per_sec: 1,
+                publish_burst: 1,
+                connections: 1,
+                ..TenantLimits::default()
+            },
+            ..EngineConfig::default()
+        })
+        .build()
+        .await
+        .unwrap();
+    let mut client = serve(&notify, InsecureDevAuthenticator, InsecureDevAuthenticator).await;
+
+    client
+        .publish(to_user("alice", DeliveryMode::Durable, "{}"))
+        .await
+        .unwrap();
+    let limited = client
+        .publish(to_user("alice", DeliveryMode::Durable, "{}"))
+        .await
+        .unwrap_err();
+    assert_eq!(limited.code(), Code::ResourceExhausted);
+    assert_eq!(limited.metadata().get("retry-after").unwrap(), "1");
+
+    let mut first = subscribe(&mut client, "alice", None).await;
+    assert!(matches!(next_frame(&mut first).await, Frame::Opened(_)));
+    let refused = client
+        .subscribe(as_user(SubscribeRequest::default(), "t", "bob"))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), Code::ResourceExhausted);
+    assert!(
+        refused.message().contains("1 live connections"),
+        "{}",
+        refused.message()
+    );
 }
 
 #[tokio::test]

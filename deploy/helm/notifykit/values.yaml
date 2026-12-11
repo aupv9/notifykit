@@ -64,6 +64,29 @@ config:
   # CHANNELS__TENANT_WEBHOOKS__ENABLED: "true"
   # CHANNELS__TENANT_WEBHOOKS__MAX_PER_TENANT: "20"
 
+# Per-tenant limits (0 = none). Each pod enforces them on its own, so a
+# tenant spread over n pods gets up to n times these: size the publish rate
+# per pod that accepts notifications (api, or every pod without split) and
+# the connections per gateway pod. Over a limit, publishing and opening a
+# stream answer 429 with Retry-After (gRPC: RESOURCE_EXHAUSTED), which the
+# SDKs wait out before retrying.
+limits:
+  # Notifications per second per tenant.
+  publishPerSecond: 0
+  # How many a tenant may send at once above that rate after a quiet spell;
+  # 0 = one second's worth.
+  publishBurst: 0
+  # Live SSE, WebSocket and gRPC streams per tenant.
+  connectionsPerTenant: 0
+  # Tenants with limits of their own: a field left out keeps the default
+  # above, 0 lifts it for that tenant.
+  overrides: []
+  # - tenant: acme
+  #   publishPerSecond: 5000
+  #   connectionsPerTenant: 50000
+  # - tenant: internal-jobs
+  #   publishPerSecond: 0
+
 # Name of an existing Secret whose keys are environment variable names, for
 # anything sensitive: NOTIFYKIT_REDIS__URL (or NOTIFYKIT_NATS__URL, or
 # NOTIFYKIT_KAFKA__BROKERS + NOTIFYKIT_KAFKA__SASL_PASSWORD),

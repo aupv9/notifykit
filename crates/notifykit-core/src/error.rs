@@ -36,6 +36,15 @@ pub enum StorageError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum SendError {
+    /// The tenant sends faster than its limit on this node allows (see
+    /// [`TenantLimits`](crate::TenantLimits)). Nothing was stored or sent;
+    /// the same notification fits after `retry_after`.
+    #[error(
+        "the tenant is over its publish rate limit; retry in {} ms",
+        retry_after.as_millis().max(1)
+    )]
+    RateLimited { retry_after: std::time::Duration },
+
     #[error(transparent)]
     Invalid(#[from] ValidationError),
 
@@ -97,6 +106,12 @@ pub enum ConnectError {
     /// reconnect without it and reload its inbox.
     #[error("cursor {cursor} is ahead of the tenant's newest notification ({head})")]
     UnknownCursor { cursor: Cursor, head: Cursor },
+
+    /// The tenant already holds as many live connections on this node as
+    /// its limit allows (see [`TenantLimits`](crate::TenantLimits)). Retry
+    /// later, ideally on another node.
+    #[error("the tenant already holds {limit} live connections on this node, its limit")]
+    TooManyConnections { limit: u32 },
 }
 
 #[derive(Debug, thiserror::Error)]

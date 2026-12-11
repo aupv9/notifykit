@@ -47,7 +47,7 @@ use tracing::warn;
 
 use crate::{
     Authenticator, StreamConfig,
-    error::json_error,
+    error::{CONNECTION_RETRY_AFTER, json_error, too_many},
     stream::{cursor_ahead, resume_cursor},
 };
 
@@ -126,6 +126,9 @@ async fn ws_handler(
             return json_error(StatusCode::SERVICE_UNAVAILABLE, "not_a_gateway", err);
         }
         Err(ConnectError::UnknownCursor { .. }) => return cursor_ahead(),
+        Err(err @ ConnectError::TooManyConnections { .. }) => {
+            return too_many("too_many_connections", err, CONNECTION_RETRY_AFTER);
+        }
         Err(err @ (ConnectError::Broker(_) | ConnectError::Storage(_))) => {
             warn!(%err, "could not open a websocket session");
             return json_error(

@@ -305,6 +305,15 @@ fn auth_status(err: AuthError) -> Status {
 
 fn send_status(err: SendError) -> Status {
     match err {
+        SendError::RateLimited { retry_after } => {
+            let mut status = Status::resource_exhausted(err.to_string());
+            // Whole seconds, rounded up, as HTTP's Retry-After.
+            let seconds = retry_after.as_secs() + u64::from(retry_after.subsec_nanos() > 0);
+            status
+                .metadata_mut()
+                .insert("retry-after", seconds.max(1).into());
+            status
+        }
         SendError::Invalid(_)
         | SendError::NotDurable
         | SendError::PayloadTooLarge { .. }
@@ -324,6 +333,7 @@ fn connect_status(err: ConnectError) -> Status {
             "after_cursor: {err}; subscribe without it and reload the inbox"
         )),
         ConnectError::ShutDown | ConnectError::NotGateway => Status::unavailable(err.to_string()),
+        ConnectError::TooManyConnections { .. } => Status::resource_exhausted(err.to_string()),
         ConnectError::Broker(_) | ConnectError::Storage(_) => {
             warn!(%err, "could not open a subscription");
             Status::unavailable("live delivery temporarily unavailable")

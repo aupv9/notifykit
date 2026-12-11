@@ -80,3 +80,26 @@ app.kubernetes.io/component: {{ $role }}
 {{- $root := index . 0 -}}{{- $role := index . 1 -}}
 {{- if and $root.Values.grpc.enabled (ne $role "worker") -}}true{{- end -}}
 {{- end -}}
+
+{{/*
+limits.overrides in the server's inline syntax, e.g.
+[{tenant="acme", publish_per_sec=5000, connections=0}]
+*/}}
+{{- define "notifykit.limitOverrides" -}}
+{{- $items := list -}}
+{{- range . -}}
+{{- $tenant := required "every limits.overrides entry needs a tenant" .tenant | toString -}}
+{{- $fields := list (printf "tenant=%s" (toJson $tenant)) -}}
+{{- if hasKey . "publishPerSecond" -}}
+{{- $fields = append $fields (printf "publish_per_sec=%d" (int64 .publishPerSecond)) -}}
+{{- end -}}
+{{- if hasKey . "publishBurst" -}}
+{{- $fields = append $fields (printf "publish_burst=%d" (int64 .publishBurst)) -}}
+{{- end -}}
+{{- if hasKey . "connectionsPerTenant" -}}
+{{- $fields = append $fields (printf "connections=%d" (int64 .connectionsPerTenant)) -}}
+{{- end -}}
+{{- $items = append $items (printf "{%s}" (join ", " $fields)) -}}
+{{- end -}}
+[{{ join ", " $items }}]
+{{- end }}

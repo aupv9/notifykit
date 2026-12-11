@@ -16,6 +16,7 @@ mod engine;
 mod error;
 mod inbox;
 mod interest;
+mod limits;
 pub mod metrics;
 mod outbox;
 mod prepare;
@@ -38,6 +39,7 @@ pub use error::{
     StorageError,
 };
 pub use inbox::{InboxItem, InboxQuery};
+pub use limits::{TenantLimits, TenantOverride};
 pub use outbox::{Outbox, OutboxLease};
 pub use prepare::PreparedNotification;
 pub use registry::{

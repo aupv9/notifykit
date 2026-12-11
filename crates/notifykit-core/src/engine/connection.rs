@@ -9,7 +9,9 @@ use tracing::{Instrument, debug};
 use super::NotifyKit;
 use crate::{
     ConnectError, ConnectionId, Delivery, NotificationStore, Registration, StorageError,
-    interest::Watching, metrics::store_call,
+    interest::Watching,
+    limits::ConnectionPermit,
+    metrics::{self as m, store_call},
 };
 
 impl NotifyKit {
@@ -47,6 +49,15 @@ impl NotifyKit {
             return Err(ConnectError::NotGateway);
         }
         recipient.validate()?;
+        let permit = match self.inner.limiter.try_connect(&recipient.tenant) {
+            Ok(permit) => permit,
+            Err(limit) => {
+                metrics::counter!(m::CONNECTIONS_REJECTED_TOTAL, "reason" => "tenant_limit")
+                    .increment(1);
+                debug!(limit, "the tenant is at its connection limit");
+                return Err(ConnectError::TooManyConnections { limit });
+            }
+        };
         // The head only grows, so a cursor at or below it now stays valid.
         // Above it, the cursor didn't come from this store (a restored
         // backup, another tenant): live events up to it would be dropped as
@@ -93,6 +104,7 @@ impl NotifyKit {
             replay_after: resume_after,
             position,
             _watching: watching,
+            _permit: permit,
         };
         // Fetch the first page eagerly so storage errors surface here, where
         // a transport can still answer with an error status.
@@ -118,6 +130,8 @@ pub struct Connection {
     position: Cursor,
     /// Keeps this recipient's keys watched (targeted routing) while alive.
     _watching: Option<Watching>,
+    /// Counts against the tenant's connection limit while alive.
+    _permit: Option<ConnectionPermit>,
 }
 
 impl fmt::Debug for Connection {

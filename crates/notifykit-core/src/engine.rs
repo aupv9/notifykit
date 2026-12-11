@@ -21,7 +21,7 @@ pub use self::{builder::NotifyKitBuilder, connection::Connection};
 use crate::{
     ConnectionRegistry, DeliveryError, DeliveryQueue, DeliveryReport, Device, EventBroker,
     InboxError, InboxItem, InboxQuery, NotificationStore, RegistryStats, RelayStatus, StorageError,
-    delivery, interest::Interest, metrics::store_call,
+    TenantLimits, delivery, interest::Interest, limits::Limiter, metrics::store_call,
 };
 
 /// Engine tuning knobs.
@@ -46,6 +46,8 @@ pub struct EngineConfig {
     /// user's keys stay subscribed after their last connection closes, so
     /// reconnecting clients don't cause subscribe/unsubscribe churn.
     pub watch_linger_secs: u64,
+    /// Per-tenant publish rate and connection limits on this node.
+    pub limits: TenantLimits,
 }
 
 impl Default for EngineConfig {
@@ -57,6 +59,7 @@ impl Default for EngineConfig {
             retention_secs: 30 * 24 * 60 * 60,
             prune_interval_secs: 10 * 60,
             watch_linger_secs: 30,
+            limits: TenantLimits::default(),
         }
     }
 }
@@ -122,6 +125,7 @@ struct Inner {
     /// Set when the broker routes by key; see [`EventBroker::supports_watch`].
     interest: Option<Interest>,
     registry: Arc<ConnectionRegistry>,
+    limiter: Arc<Limiter>,
     /// Without an outbox, serializes persist+publish of durable events so
     /// they reach the broker in cursor order. Otherwise two concurrent sends
     /// could publish cursors 6 then 5; a client that disconnects after

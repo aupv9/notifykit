@@ -28,6 +28,12 @@ The first version.
   over SMTP, and push through FCM and APNs, at least once with retries;
   a device registry; delivery reports; tenant-managed webhook endpoints
   with an SSRF guard and secret rotation; `notifykit-server check-push`.
+* **Per-tenant limits** (`engine.limits`, Helm `limits`): a publish rate
+  with a burst, and live connections, per tenant and node, with
+  per-tenant overrides. Over a limit, publishing and opening a stream
+  answer `429` with `Retry-After` (gRPC `RESOURCE_EXHAUSTED`), counted in
+  `notifykit_notifications_rejected_total{reason="rate_limited"}` and
+  `notifykit_connections_rejected_total{reason="tenant_limit"}`.
 * **Authentication.** JWT with OIDC discovery, JWKS caching and rotation,
   or a shared HS256 secret; user and scoped service tokens; CORS and
   WebSocket origin checks.
@@ -56,6 +62,8 @@ The first version.
   (`InsecureDevAuthenticator` implements both for development).
 * `Channel::destinations` is async and returns a `Result`.
 * `notifykit_server::run` returns `Result<(), RunError>`.
+* `SendError::RateLimited` and `ConnectError::TooManyConnections` are new
+  variants.
 
 ### Fixed
 

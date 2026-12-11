@@ -22,7 +22,10 @@ use notifykit_types::{Cursor, NotificationEvent};
 use serde::Deserialize;
 use tracing::warn;
 
-use crate::{Authenticator, error::json_error};
+use crate::{
+    Authenticator,
+    error::{CONNECTION_RETRY_AFTER, json_error, too_many},
+};
 
 #[derive(Clone, Debug)]
 pub struct StreamConfig {
@@ -157,6 +160,9 @@ async fn stream_handler(State(state): State<StreamState>, request: Request) -> R
             return json_error(StatusCode::SERVICE_UNAVAILABLE, "not_a_gateway", err);
         }
         Err(ConnectError::UnknownCursor { .. }) => return cursor_ahead(),
+        Err(err @ ConnectError::TooManyConnections { .. }) => {
+            return too_many("too_many_connections", err, CONNECTION_RETRY_AFTER);
+        }
         Err(err @ ConnectError::Storage(_)) => {
             warn!(%err, "replay failed while opening stream");
             return json_error(

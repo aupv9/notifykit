@@ -17,15 +17,20 @@ use axum::{
 use http_body_util::BodyExt;
 use notifykit_axum::{InsecureDevAuthenticator, inbox_router, publish_router, stream_router};
 use notifykit_broker_memory::MemoryBroker;
-use notifykit_core::NotifyKit;
+use notifykit_core::{EngineConfig, NotifyKit, TenantLimits};
 use notifykit_storage_memory::MemoryStore;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
 async fn app() -> Router {
+    app_with(EngineConfig::default()).await
+}
+
+async fn app_with(config: EngineConfig) -> Router {
     let notify = NotifyKit::builder()
         .broker(MemoryBroker::default())
         .storage(MemoryStore::default())
+        .config(config)
         .build()
         .await
         .unwrap();
@@ -289,6 +294,56 @@ async fn a_cursor_ahead_of_the_store_is_refused() {
     let mut stream = SseReader::new(get(&app, "/v1/stream", &headers).await);
     post(&app, notification("durable", "SO2").to_string()).await;
     assert_eq!(stream.event().await.data["payload"]["order_id"], "SO2");
+}
+
+/// A tenant over its limits gets `429` with `Retry-After`, which the SDKs
+/// honour; other tenants don't notice.
+#[tokio::test]
+async fn tenants_over_their_limits_get_429_with_retry_after() {
+    let app = app_with(EngineConfig {
+        limits: TenantLimits {
+            publish_per_sec: 1,
+            publish_burst: 2,
+            connections: 1,
+            ..TenantLimits::default()
+        },
+        ..EngineConfig::default()
+    })
+    .await;
+
+    for order in ["SO1", "SO2"] {
+        let (status, _) = post(&app, notification("durable", order).to_string()).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+    }
+    let request = Request::post("/v1/notifications")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(notification("durable", "SO3").to_string()))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.headers()[header::RETRY_AFTER], "1");
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["error"], "rate_limited");
+
+    let mut other = notification("durable", "SO4");
+    other["tenant_id"] = json!("company-002");
+    let (status, _) = post(&app, other.to_string()).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "another tenant's budget");
+
+    let first = get(&app, "/v1/stream", &ALICE).await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let refused = get(&app, "/v1/stream", &ALICE).await;
+    assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(refused.headers()[header::RETRY_AFTER], "5");
+    let body = refused.into_body().collect().await.unwrap().to_bytes();
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["error"], "too_many_connections");
+
+    // Closing the stream frees its place.
+    drop(first);
+    let again = get(&app, "/v1/stream", &ALICE).await;
+    assert_eq!(again.status(), StatusCode::OK);
 }
 
 async fn call(

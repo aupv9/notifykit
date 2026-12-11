@@ -89,6 +89,7 @@ impl NotifyKitBuilder {
         config.replay_page_size = config.replay_page_size.max(1);
 
         let registry = Arc::new(ConnectionRegistry::new(config.connection_queue_capacity));
+        let limiter = Arc::new(crate::limits::Limiter::new(&config.limits));
         let shutdown = CancellationToken::new();
         let mut tasks = Vec::new();
         let mut interest = None;
@@ -170,6 +171,7 @@ impl NotifyKitBuilder {
                 relay_status,
                 interest,
                 registry,
+                limiter,
                 durable_order: tokio::sync::Mutex::new(()),
                 channels,
                 deliveries,

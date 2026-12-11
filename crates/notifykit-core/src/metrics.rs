@@ -27,6 +27,7 @@ pub const LATENCY_BUCKETS: &[f64] = &[
 pub const CONNECTIONS_ACTIVE: &str = "notifykit_connections_active";
 pub const CONNECTIONS_OPENED_TOTAL: &str = "notifykit_connections_opened_total";
 pub const CONNECTIONS_EVICTED_TOTAL: &str = "notifykit_connections_evicted_total";
+pub const CONNECTIONS_REJECTED_TOTAL: &str = "notifykit_connections_rejected_total";
 pub const NOTIFICATIONS_ACCEPTED_TOTAL: &str = "notifykit_notifications_accepted_total";
 pub const NOTIFICATIONS_REJECTED_TOTAL: &str = "notifykit_notifications_rejected_total";
 pub const SEND_DURATION_SECONDS: &str = "notifykit_send_duration_seconds";
@@ -57,6 +58,10 @@ pub fn describe() {
     describe_counter!(
         CONNECTIONS_EVICTED_TOTAL,
         "Connections closed because their queue was full (slow consumers)."
+    );
+    describe_counter!(
+        CONNECTIONS_REJECTED_TOTAL,
+        "Connections refused, by reason (`tenant_limit`: the tenant's connection limit)."
     );
     describe_counter!(
         NOTIFICATIONS_ACCEPTED_TOTAL,

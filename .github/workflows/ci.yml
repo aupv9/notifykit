@@ -81,7 +81,11 @@ jobs:
               --set 'ingress.hosts[0].host=notify.example.com' \
               --set metrics.serviceMonitor.enabled=true \
               --set metrics.prometheusRule.enabled=true \
-              --set metrics.grafanaDashboard.enabled=true |
+              --set metrics.grafanaDashboard.enabled=true \
+              --set limits.publishPerSecond=100 \
+              --set limits.connectionsPerTenant=5000 \
+              --set 'limits.overrides[0].tenant=acme' \
+              --set 'limits.overrides[0].publishPerSecond=5000' |
               docker run --rm -i ghcr.io/yannh/kubeconform:v0.7.0 \
                 -strict -summary -schema-location default -schema-location "$crds" -
           done

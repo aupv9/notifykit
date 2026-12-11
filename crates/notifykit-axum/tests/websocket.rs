@@ -15,7 +15,7 @@ use notifykit_axum::{
     InsecureDevAuthenticator, StreamConfig, websocket_router, websocket_router_with_config,
 };
 use notifykit_broker_memory::MemoryBroker;
-use notifykit_core::{NotifyKit, async_trait};
+use notifykit_core::{EngineConfig, NotifyKit, TenantLimits, async_trait};
 use notifykit_storage_memory::MemoryStore;
 use notifykit_types::{Notification, Recipient, Target};
 use serde_json::{Value, json};
@@ -163,6 +163,52 @@ async fn refusals_happen_before_the_upgrade_as_http_errors() {
     // Well formed, but ahead of anything this store issued.
     let ahead = format!("{url}?tenant=t&user=alice&last_event_id={}", u64::MAX);
     assert_eq!(status(connect_async(ahead).await), 400);
+}
+
+/// The tenant's connection limit is checked before the upgrade too, and a
+/// closed socket frees its place.
+#[tokio::test]
+async fn a_tenant_at_its_connection_limit_gets_429() {
+    let notify = NotifyKit::builder()
+        .broker(MemoryBroker::new(1024))
+        .storage(MemoryStore::new(10_000))
+        .config(EngineConfig {
+            limits: TenantLimits {
+                connections: 1,
+                ..TenantLimits::default()
+            },
+            ..EngineConfig::default()
+        })
+        .build()
+        .await
+        .unwrap();
+    let url = serve(&notify, InsecureDevAuthenticator).await;
+    let alice = format!("{url}?tenant=t&user=alice");
+
+    let mut first = connect(&alice).await;
+    assert_eq!(next_json(&mut first).await["op"], "hello");
+    match connect_async(format!("{url}?tenant=t&user=bob")).await {
+        Err(tungstenite::Error::Http(response)) => {
+            assert_eq!(response.status().as_u16(), 429);
+            assert_eq!(response.headers()["retry-after"], "5");
+        }
+        Err(other) => panic!("expected an HTTP error, got {other}"),
+        Ok(_) => panic!("expected the handshake to fail"),
+    }
+    let _other_tenant = connect(&format!("{url}?tenant=u&user=alice")).await;
+
+    first.close(None).await.unwrap();
+    drop(first);
+    timeout(WAIT, async {
+        loop {
+            if connect_async(&alice).await.is_ok() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the closed socket's place is free again");
 }
 
 /// Cookies ride along on cross-site WebSocket handshakes and CORS doesn't
